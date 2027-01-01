@@ -2,7 +2,7 @@
 
 ## Run a release
 
-1. Set the next version in `Cargo.toml`. Update the `hdek` entry in `Cargo.lock` with Cargo. Use `X.Y.Z-alpha.N` for an alpha or `X.Y.Z` for a stable release. Merge to the default branch once **Checks** passes.
+1. Set the next version in `Cargo.toml`. Update the `hydradek` entry in `Cargo.lock` with Cargo. Use `X.Y.Z-alpha.N` for an alpha or `X.Y.Z` for a stable release. Merge to the default branch once **Checks** passes.
 2. In **Actions**, select **Build HydraDek release** and click **Run workflow**. Select the default branch. Leave the draft option unchecked for a rehearsal. Check it to prepare an unpublished GitHub release.
 3. Download `hydradek-<version>` from the run. It contains the MSI, the Debian package, the source archive and `SHA256SUMS`. The smaller `part-*` artifacts are intermediate files. Verify the extracted bundle with `sha256sum -c SHA256SUMS` on Linux or `Get-FileHash` on Windows.
 4. For a draft, open **Releases**. Check the target commit, four assets, prerelease flag and links. Add a short changelog, then choose **Publish release** when ready. The workflow never publishes. APT signing and Pages deployment run separately after publication.

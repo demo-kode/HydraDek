@@ -4,7 +4,7 @@ Use HydraDek to run Codex or Claude Code from a folder of Git repositories. A le
 
 ## 1. Install HydraDek
 
-Upgrading from cdesk? Exit the old board before launching `hdek` from the same workspace. HydraDek reuses existing settings, task folders and local branches.
+Upgrading from cdesk? Exit the old board before launching `hdek` from the same workspace. HydraDek reuses existing settings, task folders and local branches. Keep the original `cdesk-rust` data directory and `.cdesk-rust` workspace folder in place.
 
 ### Windows x64
 
@@ -21,12 +21,8 @@ If you used the earlier cdesk APT feed, run `sudo apt-get purge cdesk-archive-ke
 Run these commands once to add the [HydraDek package source](https://demo-kode.github.io/HydraDek/hydradek-archive-keyring.deb) and install the current version. This channel includes alpha releases.
 
 ~~~sh
-curl -fsSLO https://demo-kode.github.io/HydraDek/hydradek-archive-keyring.deb
-~~~
-
-Compare `sha256sum hydradek-archive-keyring.deb` with the checksum on the [signed APT channel](https://demo-kode.github.io/HydraDek/). When they match, run the following commands.
-
-~~~sh
+curl -fsSLO https://demo-kode.github.io/HydraDek/hydradek-archive-keyring.deb &&
+echo '50d9f430a49995a1fdf76e2459c65b4be8d37a6564bcb140fe498e2a9c721cc7  hydradek-archive-keyring.deb' | sha256sum -c - &&
 sudo apt-get install ./hydradek-archive-keyring.deb &&
 sudo apt-get update &&
 sudo apt-get install hydradek
@@ -79,4 +75,4 @@ Choose **Esc → Exit** on the board. Run `hdek` from the same absolute folder t
 - **Codex login link error** — HydraDek needs file-based credential storage and file symlink support. On Windows check Developer Mode. See [how sign-in works](GUIDE.md#data-and-compatibility).
 - **Older installation starts** — check `where.exe hdek` on Windows or `type -a hdek` on Linux for older copies earlier on PATH.
 
-Uninstalling HydraDek leaves your task data and terminal customizations in place. The workspace layout is stored in `.hydradek/workspace.json`. Full task state and settings live in `%LOCALAPPDATA%\hydradek` or `$XDG_STATE_HOME/hydradek` (usually `~/.local/state/hydradek`). Keep these files private.
+Uninstalling HydraDek leaves your task data and terminal customizations in place. For new installations, the workspace layout is stored in `.hydradek/workspace.json`. Full task state and settings live in `%LOCALAPPDATA%\hydradek` or `$XDG_STATE_HOME/hydradek` (usually `~/.local/state/hydradek`). Keep these files private.
