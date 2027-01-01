@@ -259,7 +259,7 @@ Edit the first line and the short bullets below it. For a task named `#1234 Fix 
 
 Without a ticket number, the title starts with the task name. Use **Tab / Shift+Tab** to switch repositories. The commit and its PR share the edited text. Press **Alt+Enter** to preview all selected messages and destinations, **N** to edit again or **Y** to submit. After success, **Esc** returns to PrePR. **C** completes the task if you submitted all repositories.
 
-Wait for the task’s agents to finish before submitting. If files have changed, use **Shift+R** to review the latest snapshot. Submitting combines agent commits and the reviewed working changes into one commit on each selected task branch. The original checkout stays on its branch. HydraDek saves the previous tip under `refs/hydradek/before-submit/<task-branch>/<old-commit>`. It uses Git’s `commit-tree` without running commit hooks.
+Wait for the task’s agents to finish before submitting. If files have changed, use **Shift+R** to review the latest snapshot. Submitting combines agent commits and the reviewed working changes into one commit on each selected task branch. The original checkout stays on its branch. HydraDek saves the previous tip under `refs/hydradek/before-submit/task-<id>/<old-commit>`. It uses Git’s `commit-tree` without running commit hooks.
 
 Pushes use the configured origin and never force-push. PRs require a github.com origin and an authenticated GitHub CLI (`gh`). Check the result for commit IDs, pushes and PR links. If a later operation fails, earlier successful operations remain in place.
 

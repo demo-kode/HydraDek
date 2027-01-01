@@ -325,7 +325,15 @@ fn commit(t: &Target, m: &Message) -> Result<String> {
             &m.body,
         ],
     )?;
-    let backup = format!("refs/hydradek/before-submit/{}/{}", t.repo.branch, t.head);
+    // The validated task branch already has a unique leaf. Repeating the
+    // namespace here can put loose refs past MAX_PATH for stock Windows Git.
+    let task = t
+        .repo
+        .branch
+        .rsplit('/')
+        .next()
+        .context("Missing task branch")?;
+    let backup = format!("refs/hydradek/before-submit/{task}/{}", t.head);
     git(dir, &["update-ref", &backup, &t.head])?;
     let branch = format!("refs/heads/{}", t.repo.branch);
     git(

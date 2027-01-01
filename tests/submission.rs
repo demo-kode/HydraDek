@@ -285,7 +285,10 @@ fn squash_only_reviewed_task_branches_and_keep_original_commits() -> Result<()> 
             &repos[0].path,
             &[
                 "rev-parse",
-                &format!("refs/hydradek/before-submit/{}/{old}", repos[0].branch)
+                &format!(
+                    "refs/hydradek/before-submit/{}/{old}",
+                    repos[0].branch.rsplit('/').next().unwrap()
+                )
             ]
         )?,
         old
