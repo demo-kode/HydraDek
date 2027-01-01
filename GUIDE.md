@@ -27,7 +27,7 @@ Open a terminal in the folder containing your repositories and run `hdek`.
 
 1. In **Agent setup**, select [Codex](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/setup) with the arrow keys. HydraDek detects installed CLIs. If yours is missing, Ctrl+click the installation link, then press **Enter** to check again. Use **e** to enter a full executable path if needed.
 2. Press **Enter** to check sign-in and read the model list. If you need to sign in, press **Enter** again to run the CLI’s own login in this terminal. HydraDek checks again when you return.
-3. Review the model and press **Enter** to use the CLI for all six roles, including PrePR. Only this connection is enabled for automatic routing. Press **n** for a task or **m** to choose different models and reasoning effort. Setup sends no test prompt.
+3. Review the model and press **Enter** to use the CLI for all seven roles, including the Reviewer used by PrePR. Only this connection is enabled for automatic routing. Press **n** for a task or **m** to choose different models and reasoning effort. Setup sends no test prompt.
 
 **Esc** defers setup. Press **Enter** on the empty board to return. To verify or edit a CLI later, open **Esc → Subscriptions & API keys**, select a CLI and press **Enter**. Rechecking an existing connection keeps model assignments and routing preferences.
 
@@ -65,9 +65,19 @@ The packaged x86-64 helper requires AVX2. The Linux helper targets glibc 2.28 or
 
 **TOK** shows how much of the selected agent’s context window is full. The bar fills from left to right. **60k/80k** means about 20,000 tokens remain. The reading can fall when the provider compacts a conversation.
 
-HydraDek uses the window reported by the CLI, then the selected model’s catalog entry if available.
+HydraDek uses the window reported by the CLI, then the selected model’s catalog entry if available. For Claude Code, TOK includes input and cache reads and writes for the latest request. On supported CLIs, HydraDek asks the running session for a local window summary. A resumed subtask keeps its reading while Claude resolves the model name.
 
-**WK** shows the percentage of the selected agent’s provider-wide weekly allowance used. Codex and Claude Code can supply a seven-day reading during a run. With the built-in Codex subscription enabled, HydraDek also checks the account in the background when the last reading is over five minutes old. This check sends no task content and starts no model turn. Missing and expired readings appear as **--**.
+**WK** shows the percentage of the selected agent’s provider-wide weekly allowance used. Codex and Claude Code can supply a seven-day reading during a run. When selected, the built-in Codex and Claude Code subscriptions refresh in the background if the last reading is missing or over five minutes old. Claude Code uses its built-in `/usage` report in a temporary directory with tools and session saving disabled. WK shows the all-models weekly allowance. The refresh sends no task content and starts no model turn. Missing and expired readings appear as **--**.
+
+### Inspect a conversation
+
+Select the Leader or a subtask and press **v → Context**. The Task heading names the task, and the Context row names the conversation. Opening the viewer is local and works during an active turn.
+
+- Each cell in the ASCII map represents about 1% of the window. The CLI supplies the token count and any available breakdown by cached input, new input and output. Claude’s reading covers input only.
+- **Observed text** compares the size of prompts and instructions, tool results and replies seen by HydraDek. These byte counts start when tracking begins and reset on detected compaction. HydraDek saves counts without storing tool output. Older sessions show saved text by author until a new reading arrives.
+- **Local history** lists the five largest saved messages, including older turns the provider may have summarized.
+
+Press **C** or click **Compact** to ask the original CLI to summarize just this conversation. The other agents and the full local history stay intact. The token count may show **--** until the next provider reading. **Esc** returns to Actions.
 
 ## Start a board
 
@@ -81,11 +91,11 @@ Install Git and log into the CLI you want to use. Open **Esc → Subscriptions &
 
 Press **Right** to browse models, **Up/Down** to move and **Space** or **Enter** to toggle the selected model. If the list is empty, **Right** requests it from the provider. Press **Left** or **Esc** to return to the provider list, where **A** enables or disables the whole connection for the harness and **R** refreshes the models.
 
-Only checked models appear in the model pickers, including Agent Override, task overrides and PrePR’s Review model. **A** controls automatic routing separately. You can still choose checked models manually when the provider is disabled for the harness. Changes save automatically, preserve existing assignments and leave active runs alone. New models start checked.
+Only checked models appear in the model pickers, including Agent Override, task overrides and PrePR’s Reviewer model. **A** controls automatic routing separately. You can still choose checked models manually when the provider is disabled for the harness. Changes save automatically, preserve existing assignments and leave active runs alone. New models start checked.
 
 The Anthropic connection uses Claude Code. Saved keys are bound to their connection. Linux key storage uses `secret-tool`. Alternatively, set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` for those API connections.
 
-Create a project with **o** or start directly with **n**. Describe the task and send with **Alt+Enter**. A new provider asks for approval. The agent should discover the relevant repositories and attach only the worktrees it needs. Choose a trusted folder and verify the checks in **g** and **r**. See [the harness guide](harness.md) for model routing, tool permissions and review feedback.
+Create a project with **o** or start directly with **n**. Describe the task and send with **Alt+Enter**. A new provider asks for approval. The agent discovers local clones and attaches the worktrees it needs. For a GitHub repository that is missing locally, include its exact owner/repo or GitHub URL. HydraDek reuses a matching origin or downloads a clone and creates the task worktree automatically. No registration is required. Choose a trusted folder and verify the checks in **g** and **r**. See [the harness guide](harness.md) for model routing, tool permissions and review feedback.
 
 | Board key | Action |
 |---|---|
@@ -96,6 +106,7 @@ Create a project with **o** or start directly with **n**. Describe the task and 
 | F2 in a task, project or agent form | Cycle colors, including None |
 | F3, F4 in a new task | Choose a model, then cycle its effort before starting |
 | F3 in an agent form | Cycle symbols, including None |
+| v → Context | Inspect the selected conversation. Press C to compact it when idle |
 | v → Task color | Press Enter to cycle the current task’s color |
 | Enter, Alt+Enter | Type beneath the conversation, then send or steer. Enter adds a line while typing. Esc cancels |
 | Ctrl+V | Paste text into any field, or attach images to a message |
@@ -120,6 +131,29 @@ Project tabs show one dot per running agent. Zero is blank, one through eight us
 Use either **Left Alt+Enter** or **Right Alt+Enter** to send or save. Text fields also accept **Ctrl+Alt+Enter** for keyboards that report Right Alt as AltGr. In a multiline draft, **Enter** inserts a newline.
 
 Use **Esc → Settings → Keyboard shortcuts** to remap actions. **Tab** switches between board and PrePR bindings. To restore a section, select its last row and confirm. Other sections keep their custom keys. Use **+** and **-** for font size in a foreground Windows Terminal titled HydraDek. On Linux use your terminal’s font shortcuts.
+
+## Slash commands
+
+Type **/** on the task board or at the start of a new task, agent message or free-form reply to an agent. The list follows the selected connection. Type to filter, use **Up/Down**, then press **Tab** or **Enter** to complete the name. Add arguments and press **Alt+Enter** to send. **Esc** hides the list and keeps your draft. Put a space before the slash to send a command as ordinary text.
+
+| Command | Effect |
+| --- | --- |
+| `/help`, `/skills` | Browse commands or just the CLI entries. |
+| `/model`, `/effort` | Open the task override picker or reasoning settings. |
+| `/status`, `/diff` | Show the current model and usage or open the task snapshot in PrePR. |
+| `/notes` | Send the selected agent its session notes. |
+| `/plan <goal>` | Ask the agent to write a plan in `spec.md` without implementing it. |
+| `/compact`, `/clear` | Summarize the selected conversation on the same connection. Both keep local history. Claude accepts extra instructions. |
+| `/review [focus]` | Start an inline Codex review of the task worktrees. |
+| `/context`, `/usage` | For Codex, open Context or show usage readings. Claude provides its own commands when available. |
+
+**Codex** lists enabled skills and accepts them as structured skill inputs. Personal Markdown prompts in `$CODEX_HOME/prompts` or `~/.codex/prompts` appear as `/prompts:name`. Arguments support `$ARGUMENTS`, `$1` through `$9`, named values such as `FILE="src/main.rs"`, and `$$` for a literal dollar sign. Prompt text is sent to the selected model. HydraDek does not evaluate shell expressions in a prompt.
+
+**Claude Code** lists commands, user skills and custom commands exposed by the CLI's noninteractive interface. HydraDek reserves `/clear` for compaction and never sends Claude’s native clear command. Other commands with the same name as a HydraDek shortcut appear under `/claude:name` or `/skill:name`. Interactive terminal menus may be unavailable.
+
+Lists load in the background. A custom CLI needs approval on the task before discovery. Wait for the active turn to finish to run another CLI command. While the agent works, you can still steer it with an ordinary message. In PrePR comments, replies and feedback, completing a skill inserts an editable reference for the Reviewer. The discussion stays attached to the snapshot.
+
+If a question arrives while you type, keep writing. **Alt+Enter** sends your message once. The agent considers it and asks again only if it still needs an answer. **Esc** discards your draft and shows the pending question. Messages never grant or deny permission. A new provider still needs your approval before it receives either message.
 
 ## Selecting text and opening links
 
@@ -155,7 +189,7 @@ Your terminal must pass **Ctrl+V** through to HydraDek for images. If only text 
 
 Images appear as compact local links such as **[Image #1]**. Other files have a numbered label with a shortened filename. Ctrl+click a text attachment to preview the staged copy. When you send, the CLI receives images as image inputs and other files as references to their local copies. Its permissions and available tools determine what it can read. In-turn tool questions and approval dialogs only accept text.
 
-**Sharing within a task** starts when you send with **Alt+Enter**. The lead, subtasks, monitors and PrePR can open sent files in `./.hydradek-attachments/` from the task’s working directory. You can paste into any of their conversations. These local copies sit outside the repository checkouts. Only the direct recipient gets the image automatically. Other agents can read relevant files on demand using their configured provider. Unsent drafts stay out of the folder. When you resume an older task, HydraDek restores available files from its sent messages.
+**Sharing within a task** starts when you send with **Alt+Enter**. The Leader, subtasks, monitors and PrePR can open sent files in `./.hydradek-attachments/` from the task’s working directory. You can paste into any of their conversations. These local copies sit outside the repository checkouts. Only the direct recipient gets the image automatically. Other agents can read relevant files on demand using their configured provider. Unsent drafts stay out of the folder. When you resume an older task, HydraDek restores available files from its sent messages.
 
 Text keeps indentation, tabs, line breaks, Markdown and trailing spaces. Tabs display at four-column stops. Windows line endings become LF. Fonts, rich-text styling and HTML layout are not imported.
 
@@ -163,25 +197,108 @@ Submitted copies stay in the local HydraDek data folder under `attachments` for 
 
 ## Working with multiple agents
 
-Press **u** to add a subtask beneath the lead. Name it, press **Enter**, then type the assignment and send with **Alt+Enter**. Each subtask has its own agent. On its first turn it gets the task title and a short update from its teammates. On later turns it gets only changes since its last update. Each task has its own [shared context](harness.md#shared-task-context).
+Press **u** to add a subtask beneath the Leader. Name it, press **Enter**, then type the assignment and send with **Alt+Enter**. Each subtask has its own agent. On its first turn it gets the task title and a short update from its teammates. On later turns it gets only changes since its last update. Each task has its own [shared context](harness.md#shared-task-context).
 
 If an agent asks a question after a progress report, the report stays in the conversation. The question opens in the usual choice dialog. Press the letter beside an answer or **O** to write your own. After **Esc**, select the waiting agent and press **Enter** to reopen it.
 
+## Static checks
+
+Open **Esc → Settings → Static checks**. **Space** toggles a check. **Enter** replaces it with a program and arguments, for example `ruff check --no-cache .`. Save with **Alt+Enter**. **R** restores the selected check. Settings apply on the next run.
+
+Five read-only checks ship in the HydraDek binary. They work offline and use no model. The source scans cover changed files in common C-family languages, Go, Python, Rust, JavaScript and TypeScript.
+
+| Check | What it measures |
+| --- | --- |
+| Lint | Conflict markers, trailing whitespace and mixed indentation |
+| Cyclomatic complexity | Estimated branch count per function, flagged above 10 |
+| Code duplication | Repeated blocks of eight significant lines within a changed repository |
+| Dead code | Potentially unreachable statements after unconditional exits |
+| Dependencies | Missing Cargo registry checksum metadata, insecure npm URLs and missing npm registry integrity metadata in root and changed lockfiles |
+| Type checker | Installed Cargo, tsc, mypy, Go vet or dotnet selected from project files |
+
+Turn on **Trust workspace** once per workspace to run installed compilers and your custom commands automatically. These programs may execute project code or plugins with your permissions. Custom commands run from each changed task worktree. Quote paths with spaces. Use an executable on PATH or an absolute path. On Windows use a native executable. Keep credentials out of commands and diagnostics. A custom check reports success on exit code zero.
+
+The bundled checks are narrow heuristics. They do not prove type safety, identify every unused symbol or check for known vulnerabilities. For advisory coverage, trusted workspaces also use an installed [OSV-Scanner with its offline database](https://google.github.io/osv-scanner/usage/offline-mode/). HydraDek downloads neither tools nor databases.
+
+HydraDek posts the results and a detailed report link in the Leader conversation. Review continues even when checks fail. From **PrePR → Ctrl+S**, press **V** to inspect results or **R** to rerun checks on all changed task worktrees. This also works with a model override. **Esc** returns to Submit. Results are marked outdated if the reviewed diff or check settings differ. You decide whether to proceed.
+
+### Verifying behavior
+
+The Leader writes a `Verify:` line in `spec.md` when a change affects a user-facing flow. For example, `Verify: CLI export an empty folder`. The Verifier runs an isolated local exercise and reports expected and observed behavior. It should capture a screenshot for visual changes where supported. If it cannot run the scenario, the Leader sees a blocker. No automatic installation or deployment is authorized.
+
+Choose the Verifier model and effort under **m → Verifier**. Existing six-role configurations inherit the Tester selection on upgrade. Change it independently at any time. The Verifier counts toward the existing subtask limit and moves to History on success.
+
+A failed, missing or outdated independent check remains visible across restarts. Ask the Leader to reverify after addressing the cause. Full regression alone cannot clear a failed review. **PrePR → Ctrl+S** keeps the manual decision and warns about incomplete evidence.
+
+### Verification and exit paths
+
+In **Esc → Settings → Static checks**, select **Verification**. Press **Space** to cycle modes. On a repository row, **P** marks its test command independent. Adjacent marked commands may run in pairs. Leave repositories sharing ports, output folders, hardware or global state serial. Trust is still required. Start with **Report** and inspect a real result before enabling **Required**.
+
+| Mode | When a test fails |
+| --- | --- |
+| Off (default) | The existing static analysis and agent workflow continue as before. |
+| Report | HydraDek runs the configured tests and displays failures. The agent can finish. |
+| Required | A failed implementation returns for repair or ends Blocked. Agent pushes need a matching pass. You retain manual Complete and Submit. |
+
+1. Find each source repository below **Resume acceptance items**. Press **Enter**, enter one executable with arguments, and save with **Alt+Enter**. For this project use `cargo test --offline --locked --features fixtures` after fetching dependencies. Use native executables on Windows. No shell expansion takes place.
+2. **Space** explicitly excludes or includes the repository. **R** clears its profile. Missing profiles show a gap. An excluded repository has no test pass. Profiles follow the source checkout across task worktrees.
+3. **End** selects **Trust workspace**. Enable it only when you trust every project in this workspace. Test commands execute local code with your permissions. Trust and verification are separate. Keep secrets out of arguments, output and test fixtures. **Test timeout** accepts 1–7200 seconds per repository and defaults to 300.
+4. **Secret paths** and **Protected outputs** take comma-separated relative paths or names, for example `.env, private/config.json` or `src/generated`. Matching uses whole path components, ignores case and accepts either slash. No wildcards. These checks operate in Report and Required. Changed secret files prevent capture. Remove the sensitive change before review. A protected output change fails verification. Use a project regeneration check when legitimate generated changes belong in Git.
+
+The board shows the last recorded result. Check **PrePR → Ctrl+S → V** for details or **R** to rerun on the worktrees. Changes to inputs invalidate previous results. A partial selection or mismatched tree gets a warning on manual confirmation. Closing the task does not turn a failure into a pass.
+
+**When blocked**, inspect the first failure and linked report. Fix the prerequisite or supply a new direction. A test failure allows at most two repair rounds per user turn. Identical results, missing tools, timeouts and unavailable trust can stop the turn sooner. Stop, pause and new directions interrupt checks. Switch to **Off** to disable verification on subsequent runs without removing profiles.
+
+### Continuing a long task
+
+Enable **Resume acceptance items** with verification. Under `## Acceptance criteria` in `spec.md`, use a unique short ID per item. For example
+
+```md
+- [parse] Parser regression passes @tests
+- [preview] Inspect the rendered preview on a narrow terminal
+```
+
+Use `@tests` only for an item covered by the configured suite. A matching pass can advance the next such item. Press **p** to see the next item, then **V** and type its ID to record your own assessment. This never overrides required tests. Editing the spec starts a revision. Resume checks compare the current worktrees and previous evidence. For a trusted resumed task, the configured suite serves as its smoke check.
+
 ## Harness subtasks
 
-The lead divides independent work into subtasks. Each appears indented below the lead with a short name, its own status, model and effort. Select a subtask to see its conversation. Press **Enter** to steer it.
+Start a task with **Research** or **Investigate** to explore an idea without enabling edits. HydraDek gives agents read-only access to the listed repositories. When the Leader proposes implementation, press **Y** to allow local work on this task. **N** and **Other** keep it read-only. An explicit stop sent to the Leader interrupts delegated work. Sending “stop, research only” also restores the approval requirement.
 
-The lead sees which subtasks are available and what they last worked on. For example, a follow-up review called **Verify** can continue **Audit** under its original name, with its conversation intact on the same provider. Ask the lead for an independent second opinion if you want a fresh conversation. Subtasks you created with **u** stay under your control.
+Each project has a local feature development branch per repository. Coding tasks branch from it. HydraDek combines the Coder and Tester changes in the task checkout, checks the integrated result and advances the project branch locally. If the Leader needs to resolve a conflict, review the proposed patch before approving. Declining leaves the conflicting versions separate. Publishing still takes a separate action.
 
-For detailed findings, the subtask writes a short summary for the lead and keeps the full answer in its own conversation. **Ctrl+click** **Full report** in the lead’s conversation to open the saved Markdown. The lead can read the same file when it needs evidence. If a summary or file is missing, HydraDek forwards the whole answer.
+For coding tasks the Leader writes `spec.md` in the shared task folder. Press **p** to read it or **e** there to edit it. The spec lists acceptance criteria, the planned blast radius and how to check the change. An existing `PLAN.md` is copied forward once.
 
-When a subtask started by the lead fails or needs information, its row shows **Blocked**. The lead receives the findings and missing details, tries to resolve them, and asks you only for decisions it still needs. A run you start directly can ask you questions. Requests for provider or command permissions still require your approval.
+**Coder** and an independent **Tester** can work in parallel on separate files. Tester checks the finished code. Local static tools and a separate **Reviewer** assess the changes. For small, low-risk changes, HydraDek runs focused tests and independent review first. **Ctrl+S** in PrePR starts the deferred full suite before Submit. The Leader also requests it before deployment. Required checks still run during the task. Larger or higher-risk changes receive broader verification. Ask the Leader for progress at any time. New directions take effect at the next handoff. Each agent row shows its model, effort and status. Select it and press **Enter** to steer it. Open PrePR yourself when ready.
 
-Ask the lead to monitor a build. A separate subtask runs on the Monitor route. Select it to see readings together in a **Monitor log**. Keep talking to the lead while it runs. The lead receives a brief final result and can resume dependent work automatically.
+The Leader can send a failed check back for another fix without asking you to renew the assignment. If two retries repeat earlier results, HydraDek stops further delegation for that turn. The Leader can explain the blocker or summarize a verified result. Deployment requires its own decision after verification.
 
-Use **Esc → Settings → Harness subtasks** and **Left / Right** to set the maximum per task. The default is three, including automatic monitors. Zero turns delegation off. Manually created subtasks and PrePR are separate.
+If an older build marked the Leader **Done** with `deploy` as the last unanswered message, select that Leader and close HydraDek. Run `hdek --resume-deploy TASK_ID` in the workspace. It checks the selected task once, even if you sent the request twice. After regression passes, HydraDek asks before a local install and restart. Changing the candidate invalidates approval. A normal launch never retries deployment.
 
-**m → Models** controls which model and effort handle Fix, Plan, Review, Test and Monitor assignments. A task or global override runs directly.
+Successful lead-assigned research and monitors move to **z** History after reporting back. An open conversation stays on screen until you leave it. Code, tests and review stay available for follow-ups while space permits. Blocked work and manually created subtasks stay visible.
+
+The Leader sees which subtasks are available and what they last worked on. For example, a follow-up review called **Verify** can continue **Audit** under its original name, with its conversation intact on the same provider. Ask the Leader for an independent second opinion if you want a fresh conversation. Subtasks you created with **u** stay under your control.
+
+For detailed findings, the subtask writes a short summary for the Leader and keeps the full answer in its own conversation. **Ctrl+click** **Full report** in the Leader’s conversation to open the saved Markdown. The Leader can read the same file when it needs evidence. If a summary or file is missing, HydraDek forwards the whole answer.
+
+When a subtask started by the Leader fails or needs information, its row shows **Blocked**. The Leader receives the findings and missing details, tries to resolve them, and asks you only for decisions it still needs. A run you start directly can ask you questions. Requests for provider or command permissions still require your approval.
+
+Ask the Leader to monitor a build. A separate subtask runs on the Watcher route. Select it to see readings together in a **Monitor log**. Keep talking to the Leader while it runs. The Leader receives a brief final result and can resume dependent work automatically.
+
+Use **Esc → Settings → Harness subtasks** and **Left / Right** to set how many automatic subtasks can run at once per task. The default is five, including monitors. Finished subtasks free their slots immediately. The Leader can reuse them for further fixes, tests and review. Zero turns delegation off. Manually created subtasks and PrePR are separate.
+
+Press **m** on an agent to open its model and effort settings. **/effort** opens the same role when no override is active. **Esc → Models** starts at Agent Override. Changes save automatically.
+
+| Role | Handles |
+| --- | --- |
+| Leader | Research, implementation approval, spec.md, delegation and proposed conflict resolutions |
+| Planner | Optional read-only planning support for the Leader |
+| Coder | Production changes on a temporary branch |
+| Tester | Independent tests on a separate branch, validation and regression |
+| Verifier | Exercises observable behavior on the combined build |
+| Reviewer | Code review, blast radius, PrePR discussions and commit or PR drafts |
+| Watcher | Monitoring and long waits in the background |
+
+Git combines branches and static tools run checks without a model. A task or global override runs directly.
 
 ## Choosing a model
 
@@ -191,13 +308,17 @@ While writing a new task with **n**, press **F3** to browse checked models group
 
 - **v → Model override** sets a model for the selected task. All its agents and PrePR use that model. Select **Use Settings** to clear the task choice.
 - **Esc → Models → Agent Override** sets one model for all tasks without their own override. **m** opens the same Models page. Choose **Disabled** to clear the global override. The Effort column stays blank until you select a model.
-- With neither override set, the harness selects models by operation and PrePR uses the Review row.
+- With neither override set, the harness selects models by operation and PrePR uses the Reviewer row.
 
 Press **Enter** to open the grouped list. **Up/Down** moves through models across providers. **Tab** and **Shift+Tab** jump between groups, and **Ctrl+R** refreshes the highlighted provider. Press **Enter** to select a model. Back on its menu row, **Left / Right** changes effort. Both choices save automatically. Overrides take effect on the next run. Steering an existing run keeps its current model.
 
 An override runs the selected model directly, without lead routing, specialist calls or automatic provider fallback. Connection approvals still apply. Old per-agent pins do not become task or global overrides automatically.
 
 ## Connection recovery
+
+If a Codex or Claude Code session expires, the **Sign in required** dialog names the provider, task, agent and model. Press **Enter** to sign in with that CLI. Once the CLI confirms sign-in, HydraDek retries the interrupted work once on the same connection. One login can unblock several agents.
+
+**Esc** defers sign-in. In the same HydraDek session, press **Enter** on the affected agent or verify the connection in **Subscriptions & API keys**. Pausing or cancelling a task clears its pending retries. If a tool was still running or delivery was uncertain, check the last action before resuming manually.
 
 **Reconnecting** means the provider CLI is handling a dropped connection. **Retry 8s** shows the time before HydraDek tries again. You can send another message while waiting. Choose **v → Pause** to stop retries for the task. These indicators also appear in PrePR discussions.
 
@@ -209,7 +330,7 @@ HydraDek retries temporary network failures up to eight times with delays from t
 
 Press **v** on the board and **Home** to jump to **New project**. **Edit project** changes the current tab’s name and color. **Remove project** asks for confirmation and leaves worktrees on disk. If the last removal was a project, **Restore project** brings it and its tasks back. The menu also works when the board is empty.
 
-Press **v** on an agent to manage the whole task. **Pause** stops active agents. **Resume** asks those agents to continue their conversations. **Complete** marks finished work done once agents stop. **Cancel** asks for confirmation before stopping agents and marking a task cancelled. Both outcomes keep the messages, branches and worktrees.
+Press **v** on the Leader to manage its task. On another worker the menu opens on **Sub-task**. Context, editing, notes, stop and removal in that section target only the named worker. The **Project** and **Task** sections keep their wider scope. **Context** applies to the selected conversation alone. **Pause** stops active agents. **Resume** asks those agents to continue their conversations. **Complete** marks finished work done once agents stop. **Cancel** asks for confirmation before stopping agents and marking a task cancelled. Both outcomes keep the messages, branches and worktrees.
 
 Press **z** to include completed and cancelled tasks in the sidebar. Select one with the arrow keys and choose **v → Reopen**. HydraDek automatically recreates missing worktrees from the saved local branches before returning the task to active work. Existing checkouts and local edits stay in place. Agents wait for your next message.
 
@@ -223,7 +344,9 @@ Press **r** on any agent to capture the changes currently on disk across that ta
 
 Repositories are read in parallel. A snapshot covers a short interval, so edits across repositories may be captured at slightly different times. If a concurrent save or commit interrupts a read during a run, HydraDek retries that repository once. A failed capture leaves the previous review available.
 
-The review list hides tests initially. **Right** moves from the file list into code and **Left** moves back. In split view, the arrows move through Files, Old and New in screen order, skipping empty sides. **Up / Down** moves through files or lines in the selected column. Use **[** and **]** to change files, **t** to toggle tests, **1**, **2**, **3** for side by side, unified or raw views. **Page Up / Page Down** expands up to 20 lines in the chosen direction. **v** marks a file viewed.
+PrePR starts with tests hidden. Press **Shift+T** for tests only or **t** for code only. Press the active filter again to see all files. Filters affect the view only. Submit still includes the full review.
+
+**Right** moves from the file list into code and **Left** moves back. In split view, the arrows move through Files, Old and New in screen order, skipping empty sides. **Up / Down** moves through files or lines in the selected column. Use **[** and **]** to change files and **1**, **2**, **3** for side by side, unified or raw views. **Page Up / Page Down** expands up to 20 lines in the chosen direction. **v** marks a file viewed.
 
 Press **Enter** on a line to start a discussion or continue the newest open thread on that side. The composer opens below the code. **Enter** adds a newline, **Ctrl+V** pastes text or images, **Esc** cancels and **Alt+Enter** sends directly to PrePR. The reply appears beneath the line. Use **c** for a separate thread on a line that already has one, or **Shift+C** for a whole-file note.
 
@@ -246,7 +369,7 @@ Press **Ctrl+S** in the file list or code view to open Submit. All changed repos
 | C | Commit, push and open a GitHub pull request per repository |
 | D | Commit, push and open a draft GitHub pull request per repository |
 
-The editor opens immediately with a local draft. If you chose a Review model or set an override, PrePR sends it the task title and excerpts of the selected diffs to refine untouched drafts without asking again. If the provider chooses the model and the task has yet to approve that connection, press **Y** to use it or **N** to keep the local draft.
+The editor opens immediately with a local draft. If you chose a Reviewer model or set an override, PrePR sends it the task title and excerpts of the selected diffs to refine untouched drafts without asking again. If the provider chooses the model and the task has yet to approve that connection, press **Y** to use it or **N** to keep the local draft.
 
 Edit the first line and the short bullets below it. For a task named `#1234 Fix stale results`, a typical message might read
 

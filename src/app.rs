@@ -25,7 +25,10 @@ use std::{
 
 pub(crate) const TAB_ROW: u16 = 2;
 pub(crate) const BODY_TOP: u16 = TAB_ROW + 2;
+mod commands;
 mod monitors;
+mod signin;
+mod verification;
 
 pub(crate) fn body_height(rows: u16) -> u16 {
     rows.saturating_sub(BODY_TOP + 2) // Footer and the blank row above it.
@@ -37,12 +40,14 @@ pub enum Screen {
     Setup,
     Menu,
     Settings,
+    Checks,
     Keys,
     Models,
     Picker,
     Connections,
     Spaces,
     Actions,
+    Context,
     Review,
     Threads,
     Plan,
@@ -71,6 +76,8 @@ pub enum FormKind {
     Url,
     NewProvider,
     VoiceTest,
+    CheckCommand,
+    Assess,
 }
 impl FormKind {
     pub fn mode(self) -> InputMode {
@@ -79,7 +86,7 @@ impl FormKind {
             Task | Send | Note | Plan | Feedback | Comment | FileNote | Reply | Other
             | VoiceTest => InputMode::Area,
             Project | EditProject | Subtask | Rename | Template | UseTemplate | Cli | ApiKey
-            | Url | NewProvider => InputMode::Line,
+            | Url | NewProvider | CheckCommand | Assess => InputMode::Line,
         }
     }
 
@@ -99,6 +106,10 @@ pub struct Form {
     pub symbol: usize,
     pub model_override: Option<Model>,
     thread: Option<i64>,
+    completion: usize,
+    installed_only: bool,
+    dismissed: bool,
+    invocation: Option<crate::commands::Invocation>,
 }
 impl Form {
     pub fn starting_model<'a>(&'a self, cfg: &'a Settings) -> &'a Model {
@@ -137,6 +148,35 @@ pub(crate) enum BoardAction {
     RemoveProject,
     RestoreProject,
     Task(TaskAction),
+    Subtask(SubAction),
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SubAction {
+    Context,
+    Rename,
+    Note,
+    Stop,
+    Remove,
+}
+impl SubAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Context => "Context",
+            Self::Rename => "Edit subtask",
+            Self::Note => "Add note",
+            Self::Stop => "Stop subtask",
+            Self::Remove => "Remove subtask",
+        }
+    }
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Context => "Inspect or compact only this conversation.",
+            Self::Rename => "Change this subtask’s name, marker and color.",
+            Self::Note => "Save a note with this subtask’s conversation.",
+            Self::Stop => "Stop only this worker. The Leader will receive the interruption.",
+            Self::Remove => "Remove only this subtask from the board. Keep its work on disk.",
+        }
+    }
 }
 impl BoardAction {
     pub fn label(self) -> &'static str {
@@ -146,6 +186,7 @@ impl BoardAction {
             Self::RemoveProject => "Remove project",
             Self::RestoreProject => "Restore project",
             Self::Task(action) => action.label(),
+            Self::Subtask(action) => action.label(),
         }
     }
 }
@@ -157,6 +198,7 @@ pub enum TaskAction {
     Cancel,
     Reopen,
     Clean,
+    Context,
     ModelOverride,
     Color,
 }
@@ -169,6 +211,7 @@ impl TaskAction {
             Self::Cancel => "Cancel",
             Self::Reopen => "Reopen",
             Self::Clean => "Remove clean worktrees",
+            Self::Context => "Context",
             Self::ModelOverride => "Model override",
             Self::Color => "Task color",
         }
@@ -189,6 +232,7 @@ impl TaskAction {
             Self::Clean => {
                 "Free disk space and keep the branches. Reopening restores the worktrees. Local changes or ignored files block removal."
             }
+            Self::Context => "Inspect the selected conversation and compact it independently.",
             Self::ModelOverride => {
                 "Choose one model for every agent and PrePR on this task. It works directly, without specialists."
             }
@@ -208,7 +252,9 @@ pub const COLORS: [&str; 8] = [
 ];
 #[derive(Clone)]
 pub enum Decision {
+    SignIn(String),
     Worker(String),
+    RecoveredProposal(String),
     Reply(String),
     PickDelete,
     Delete(usize),
@@ -235,6 +281,7 @@ enum ReviewRequest {
     Capture { active: bool },
 }
 enum Background {
+    SignedIn(String, bool),
     Weekly(usize, String, Instant, crate::metrics::WeeklyUsage),
     Review(String, ReviewRequest, Result<Box<Review>>),
     Git(String, Result<String>),
@@ -257,13 +304,17 @@ pub struct App {
     pub screen: Screen,
     pub back: Screen,
     pub form: Option<Form>,
+    commands: commands::Catalog,
+    signins: signin::SignIns,
     pub file_view: Option<crate::file_view::FileView>,
     pub message: String,
     pub questions: VecDeque<Choice>,
     pub menu: usize,
+    check_repos: Vec<PathBuf>,
     pub scroll: usize,
     pub rev: Option<Review>,
     pub shipping: Option<Submission>,
+    release_checks: HashMap<String, i64>,
     pub doc: String,
     pub exit: bool,
     pub dirty: bool,
@@ -275,6 +326,7 @@ pub struct App {
     pub graphs: Graphs,
     pub tick: u64,
     pub live: HashMap<String, Sender<Control>>,
+    pending_workers: VecDeque<(String, engine::Recruitment)>,
     discussing: HashMap<String, HashMap<i64, i64>>,
     queued: HashMap<String, review::Queue>,
     restored_attachments: HashSet<String>,
@@ -286,7 +338,7 @@ pub struct App {
     fixture_cleaned: HashSet<String>,
     pub background: usize,
     pub(crate) refreshing: HashMap<usize, String>,
-    weekly_check: Option<Instant>,
+    weekly_check: HashMap<usize, Instant>,
     pub(crate) connection_model: Option<usize>,
     pub configs_dirty: bool,
     events: Sender<Background>,
@@ -296,6 +348,7 @@ pub struct App {
     pub save_due: Option<Instant>,
     pub question_scroll: std::cell::Cell<usize>,
     pub question_max: std::cell::Cell<usize>,
+    pub(crate) context_max: std::cell::Cell<usize>,
     pub size: (u16, u16),
     pub confirm_quit: Option<Instant>,
 }
@@ -354,13 +407,18 @@ impl App {
             screen: Screen::Home,
             back: Screen::Home,
             form: None,
+            commands: commands::Catalog::default(),
+            context_max: Default::default(),
+            signins: signin::SignIns::default(),
             file_view: None,
             message: String::new(),
             questions: VecDeque::new(),
             menu: 0,
+            check_repos: vec![],
             scroll: 0,
             rev: None,
             shipping: None,
+            release_checks: HashMap::new(),
             doc: String::new(),
             exit: false,
             dirty: true,
@@ -372,6 +430,7 @@ impl App {
             graphs: Graphs::default(),
             tick: 0,
             live: HashMap::new(),
+            pending_workers: VecDeque::new(),
             discussing: HashMap::new(),
             queued: HashMap::new(),
             restored_attachments: HashSet::new(),
@@ -383,7 +442,7 @@ impl App {
             fixture_cleaned: HashSet::new(),
             background: 0,
             refreshing: HashMap::new(),
-            weekly_check: None,
+            weekly_check: HashMap::new(),
             connection_model: None,
             configs_dirty: false,
             events,
@@ -401,6 +460,7 @@ impl App {
         }
         if !app.ws.is_fixture() {
             app.restore_missed_questions();
+            app.restore_reviews();
             let mut repaired = false;
             for task in app.b.projects.iter_mut().flat_map(|p| &mut p.tasks) {
                 repaired |= crate::reports::restore(&app.ws.task_dir(&task.uid), task);
@@ -419,13 +479,34 @@ impl App {
             if task.finished() || task.paused {
                 continue;
             }
+            let research = task.research();
             for agent in &mut task.agents {
                 if agent.status != State::Done || agent.reviewer {
                     continue;
                 }
+                let leader = !agent.is_subtask();
                 let Some(last) = agent.history.last_mut().filter(|m| m.role == "agent") else {
                     continue;
                 };
+                // Only recover an unanswered Leader proposal, never a CLI
+                // permission or a change of research mode. No worker is live.
+                if leader
+                    && !research
+                    && let Some(proposal) = engine::implementation_proposal(&last.text)
+                    && !proposal.is_empty()
+                {
+                    last.text = proposal.to_owned();
+                    agent.status = State::Waiting;
+                    agent.transient_question = true;
+                    task.context_dirty = true;
+                    self.questions.push_back(Choice {
+                        request: Request::approval(engine::implementation_question(
+                            &last.text, false,
+                        )),
+                        kind: Decision::RecoveredProposal(agent.id.clone()),
+                    });
+                    continue;
+                }
                 let Some((report, question)) = crate::request::input_block(&last.text) else {
                     continue;
                 };
@@ -508,6 +589,10 @@ impl App {
             symbol: 0,
             model_override: None,
             thread: None,
+            completion: 0,
+            installed_only: false,
+            dismissed: false,
+            invocation: None,
         });
     }
 
@@ -702,6 +787,11 @@ impl App {
                 images.push(link);
             }
         }
+        let command = self
+            .form
+            .as_ref()
+            .filter(|f| f.input.text == msg && batch.is_none())
+            .and_then(|f| f.invocation.clone());
         self.start_agent(
             id,
             Message {
@@ -711,6 +801,7 @@ impl App {
             },
             batch,
             false,
+            command,
         )
     }
     fn start_agent(
@@ -719,8 +810,12 @@ impl App {
         mut message: Message,
         batch: Option<review::Batch>,
         delegated: bool,
+        command: Option<crate::commands::Invocation>,
     ) -> Result<()> {
         let (pi, ti, ai) = self.b.locate(id).context("Agent no longer exists")?;
+        if !self.ws.is_fixture() && !self.live.contains_key(id) {
+            vcs::project::bind(&self.ws, &self.b.projects[pi])?;
+        }
         let task = &mut self.b.projects[pi].tasks[ti];
         ensure!(
             !task.paused && !task.finished(),
@@ -731,8 +826,49 @@ impl App {
 
         let effective_override = task.effective_override(&self.cfg).cloned();
         let can_delegate = task.lead_index() == Some(ai);
+        if can_delegate && message.role == "you" && command.is_none() && batch.is_none() {
+            let stop = Task::stop_request(&message.text);
+            let restrict = Task::research_request(&message.text);
+            let transition = restrict && !task.research();
+            if restrict || task.research() {
+                task.research_only = Some(true);
+            }
+            if (stop || transition)
+                && task
+                    .agents
+                    .iter()
+                    .any(|a| !a.manual_subtask && self.live.contains_key(&a.id))
+            {
+                for a in &mut task.agents {
+                    if !a.manual_subtask && !a.reviewer {
+                        if let Some(tx) = self.live.get(&a.id) {
+                            let _ = tx.send(Control::Stop);
+                        }
+                        a.deferred_assignment = None;
+                    }
+                }
+                task.agents[ai].history.push(message);
+                let note = if task.research() {
+                    "Stopping the Leader and delegated work. Research is read-only until you approve implementation."
+                } else {
+                    "Stopping the Leader and delegated work. Existing edits are preserved."
+                };
+                task.agents[ai].post("system", note);
+                task.context_dirty = true;
+                self.mark();
+                return Ok(());
+            }
+        }
+        let research = task.research();
+        ensure!(
+            !research
+                || (batch.is_none()
+                    && !matches!(message.role.as_str(), "release-check" | "resume-deploy")),
+            "Research is read-only. Ask the Leader to propose implementation first."
+        );
         let waking = message.role == "monitor-result";
         if batch.is_none()
+            && command.is_none()
             && message.role == "you"
             && monitors::direct_request(&message.text)
             && task.agents[ai].status != State::Waiting
@@ -741,7 +877,7 @@ impl App {
                 return self.start_monitor(id, &engine::SubtaskTarget::monitor(), message, None);
             }
             if task.agents[ai].manual_subtask && !self.live.contains_key(id) {
-                task.agents[ai].specialty = Some(Specialty::Monitor);
+                task.agents[ai].specialty = Some(Specialty::Watcher);
             }
         }
         if self.restored_attachments.insert(task.uid.clone()) {
@@ -755,7 +891,8 @@ impl App {
         let agent = &mut task.agents[ai];
         let msg = &mut message.text;
         if batch.is_none()
-            && (msg.starts_with("/notes")
+            && command.is_none()
+            && (crate::commands::split(msg).is_some_and(|(name, _)| name == "notes")
                 || msg.to_lowercase().contains("read notes")
                 || msg.to_lowercase().contains("read my notes"))
         {
@@ -765,12 +902,17 @@ impl App {
             );
         }
         if let Some(ctl) = self.live.get(id) {
+            ensure!(
+                command.is_none(),
+                "Wait for the active turn before running a command"
+            );
             ensure!(batch.is_none(), "Reviewer is busy");
             let files = crate::attachments::stage(&self.ws.home, &task.uid, &message.images)?;
             ctl.send(Control::Steer(message.clone()))
                 .map_err(|_| anyhow::anyhow!("Turn ended. Send again."))?;
             files.accept();
             agent.history.push(message);
+            self.message = "Sent to the active session.".into();
             self.mark();
             return Ok(());
         }
@@ -782,7 +924,7 @@ impl App {
         // global setting or the model of an already-running conversation.
         let settings = Settings {
             agent_override: effective_override,
-            max_helpers: if can_delegate && !waking {
+            max_helpers: if can_delegate {
                 self.cfg.max_helpers
             } else {
                 0
@@ -809,15 +951,53 @@ impl App {
             )?
             .resolve(&selected);
         crate::attachments::stage(&self.ws.home, &task.uid, &message.images)?.accept();
-        agent.select_model(model);
-        if !waking {
+        if message.role != "release-check" {
+            agent.select_route(model, &settings.providers[selected.provider]);
+        }
+        if message.role == "approved-change" {
+            agent.post("system", "Local change approved. Deployment and publication still require separate approval.");
+        } else if message.role == "resume-deploy" {
+            agent.post("system", "Resuming one unanswered deployment request.");
+        } else if !waking
+            && !matches!(
+                message.role.as_str(),
+                "retry-result" | "release-check" | "follow-up"
+            )
+        {
             agent.history.push(message.clone());
         }
+        if message.role == "you"
+            && command.is_none()
+            && self.form.as_ref().is_some_and(|f| f.kind == FormKind::Send)
+            && let Some(q) = self
+                .questions
+                .iter()
+                .find(|q| matches!(&q.kind, Decision::Reply(owner) if owner == id))
+        {
+            message.reconsider(Some(&q.request.for_lead()));
+        }
         agent.status = State::Running;
+        agent.deferred_assignment = None;
+        agent.retired = false;
         agent.unread = false;
         let (ctl, input) = mpsc::channel();
         self.live.insert(id.to_string(), ctl);
         let run_agent = agent.session();
+        let policy = settings.checks.policy(&self.ws.root);
+        task.acceptance_active = policy.active() && policy.continuity;
+        let mut resume_check = false;
+        if task.acceptance_active && can_delegate {
+            let ledger = task.acceptance.get_or_insert_default();
+            ledger.refresh(&dir, policy);
+            resume_check = ledger.handoff().is_some()
+                && (!task.resumed
+                    || run_agent.thread.is_empty()
+                    || run_agent.thread_provider
+                        != secrets::key_id(&settings.providers[selected.provider]))
+                && task.static_checks.is_some()
+                && command.is_none();
+            task.resumed = true;
+        }
         task.dirty = true;
         task.context_dirty = task.agents.len() > 1 || task.context_dirty;
         if let Some(b) = &batch {
@@ -825,8 +1005,11 @@ impl App {
         }
         engine::Run {
             agent: run_agent,
+            research,
+            verification: task.static_checks.clone(),
+            resume_check,
             delegated,
-            task_context: (task.agents.len() > 1)
+            task_context: (task.agents.len() > 1 || task.acceptance_active)
                 .then(|| crate::task_context::Snapshot::capture(task)),
             dir,
             home: self.ws.home.clone(),
@@ -838,7 +1021,7 @@ impl App {
             #[cfg(any(test, feature = "fixtures"))]
             fixture: self.ws.is_fixture(),
         }
-        .start_with_review(message, batch);
+        .start_with_review(message, batch, command);
         self.mark();
         Ok(())
     }
@@ -891,6 +1074,16 @@ impl App {
                 .as_micros() as u64;
         }
         match update {
+            Update::SignIn(key, reply, can_defer) => {
+                if self.live.contains_key(&id) && !task.paused && !task.finished() {
+                    self.require_signin(id, key, reply, can_defer);
+                }
+            }
+            Update::Deferred(key, job) => {
+                let len = agent.history.len();
+                agent.deferred_assignment = job.saved(&key, len + 1);
+                self.deferred(id, key, job, len);
+            }
             Update::Roster(reply) => {
                 if self.live.contains_key(&id) && task.lead_index() == Some(a) {
                     let _ = reply.send(engine::roster(task, &self.live));
@@ -912,12 +1105,27 @@ impl App {
                     self.wakeups.entry(id).or_default().blockers.push(reason);
                 }
             }
+            Update::Retire => {
+                if agent.automatic() && agent.status == State::Done && !self.live.contains_key(&id)
+                {
+                    agent.retired = true;
+                    task.context_dirty = true;
+                }
+            }
             Update::Recruit(request) => {
                 if self.live.contains_key(&id)
                     && !task.paused
                     && !task.finished()
                     && task.lead_index() == Some(a)
+                    && !task.research()
                 {
+                    if request.cancelled() {
+                        return;
+                    }
+                    if request.queued(task, &self.live) {
+                        self.pending_workers.push_back((id, request));
+                        return;
+                    }
                     request.assign(task, &mut self.live);
                 }
             }
@@ -958,12 +1166,72 @@ impl App {
                     task.approved.push(key)
                 }
             }
+            Update::ReleaseHeld => {
+                // Completing the new request must not reopen the old Submit dialog.
+                if let Some(sid) = self.release_checks.remove(&id)
+                    && self.screen == Screen::Review
+                    && self
+                        .rev
+                        .as_ref()
+                        .is_some_and(|r| r.sid == sid && r.uid == task.uid)
+                {
+                    self.message = "Submit paused. The Leader is handling your new request.".into();
+                }
+            }
+            Update::Checked(summary) => {
+                if !task.paused
+                    && !task.cancelled
+                    && task.check_epoch < summary.serial
+                    && task
+                        .static_checks
+                        .as_ref()
+                        .is_none_or(|s| s.serial <= summary.serial)
+                {
+                    if task.acceptance_active
+                        && let Some(l) = task.acceptance.as_mut()
+                    {
+                        l.read(&self.ws.task_dir(&task.uid).join("work"));
+                        l.recorded(&summary);
+                    }
+                    task.static_checks = Some(summary);
+                }
+            }
+            Update::Invalidate(epoch) => {
+                if task.check_epoch >= epoch
+                    || task
+                        .static_checks
+                        .as_deref()
+                        .is_some_and(|s| s.serial >= epoch)
+                {
+                    return;
+                }
+                task.check_epoch = epoch;
+                if let Some(last) = &mut task.static_checks {
+                    last.invalidate();
+                }
+                // Retain earlier item evidence during a new implementation.
+                // Refresh compares the last accepted snapshot on resume.
+                task.context_dirty = true;
+            }
+            Update::ImplementationApproved => {
+                task.research_only = Some(false);
+                agent.post("system","Implementation approved for this task. Publication still requires separate approval.");
+            }
             Update::Question(request) => {
+                agent.transient_question = true;
                 agent.status = State::Waiting;
                 self.questions.push_back(Choice {
                     request,
                     kind: Decision::Worker(id),
                 });
+            }
+            Update::QuestionWithdrawn(ticket) => {
+                // A send can cross a question before the UI has drained it.
+                self.questions.retain(|q| q.request.ticket != ticket);
+                agent.transient_question = false;
+                if agent.status == State::Waiting {
+                    agent.status = State::Running;
+                }
             }
             Update::Model(m) => agent.select_model(m),
             Update::Reviewed(sid, missing) => {
@@ -985,11 +1253,30 @@ impl App {
             Update::Catalog(i, p) => {
                 self.install_catalog(i, *p);
             }
-            Update::Finished(status, note) => {
+            Update::Finished(status, note, inbox) => {
+                agent.transient_question = false;
+                if matches!(status, State::Interrupted | State::Paused)
+                    && !agent.is_subtask()
+                    && let Some(s) = task.static_checks.as_mut()
+                {
+                    s.invalidate()
+                }
                 agent.streaming.clear();
                 agent.connection.clear();
                 self.live.remove(&id);
                 self.discussing.remove(&id);
+                // The worker has relinquished this inbox. Only requests still
+                // in it are known never to have reached a provider.
+                let mut late = Vec::new();
+                let mut stopped = false;
+                let mut unanswered = false;
+                for control in inbox.try_iter() {
+                    match control {
+                        Control::Steer(note) => late.push(note),
+                        Control::Stop => stopped = true,
+                        Control::Answer(..) => unanswered = true,
+                    }
+                }
                 self.questions
                     .retain(|q| !matches!(&q.kind,Decision::Worker(a) if *a==id));
                 agent.status = if task.paused {
@@ -1009,15 +1296,79 @@ impl App {
                     agent.post("system", &note)
                 }
                 agent.unread = !selected;
+                if unanswered {
+                    agent.post(
+                        "system",
+                        "The turn ended before receiving your answer. No approval was replayed.",
+                    );
+                }
+                if !late.is_empty() {
+                    if !stopped
+                        && !self.exit
+                        && !task.completed
+                        && !task.cancelled
+                        && !task.paused
+                        && matches!(status, State::Done | State::Waiting)
+                        && !agent.automatic()
+                        && !agent.reviewer
+                        && !self.monitors.contains_key(&id)
+                    {
+                        let mut next = late.remove(0);
+                        next.role = "follow-up".into();
+                        if status == State::Waiting {
+                            next.reconsider(agent.last_reply());
+                        }
+                        engine::append_directions(&mut next.text, &mut next.images, late);
+                        self.release_checks.remove(&id);
+                        if let Err(error) = self.start_agent(&id, next, None, false, None) {
+                            let agent = &mut self.b.projects[p].tasks[t].agents[a];
+                            agent.status = State::Interrupted;
+                            agent.post(
+                                "system",
+                                format!("Follow-up saved but could not start. {error}"),
+                            );
+                        }
+                        self.mark();
+                        return;
+                    }
+                    agent.post("system", "The turn ended before processing your follow-up. It is saved in the conversation. Resend it to continue.");
+                    if matches!(agent.status, State::Done | State::Waiting) {
+                        agent.status = State::Interrupted;
+                    }
+                }
                 if agent.status == State::Waiting
-                    && let Some(m) = agent.history.last()
+                    && let Some(text) = agent.last_reply()
                 {
                     self.questions.push_back(Choice {
-                        request: Request::from_text(&m.text),
+                        request: Request::from_text(text),
                         kind: Decision::Reply(id.clone()),
                     });
                 }
                 self.monitor_finished(&id, &note);
+                self.retry_finished(&id, &note);
+                if let Some(sid) = self.release_checks.remove(&id)
+                    && self.screen == Screen::Review
+                    && self.shipping.is_none()
+                    && self.form.is_none()
+                    && self.questions.is_empty()
+                    && let (Some(r), Some(task)) = (&self.rev, self.b.task())
+                    && r.sid == sid
+                    && task.uid == r.uid
+                    && task.agents.iter().any(|a| a.id == id)
+                {
+                    if status == State::Done || status == State::Blocked {
+                        match Submission::new(&self.ws, task, r, &self.cfg) {
+                            Ok(submit) => {
+                                self.shipping = Some(submit);
+                                self.message.clear();
+                            }
+                            Err(e) => self.message = e.to_string(),
+                        }
+                    } else {
+                        self.message =
+                            "Full regression interrupted. Check the Leader and retry.".into();
+                    }
+                }
             }
         }
         self.mark()
@@ -1026,7 +1377,15 @@ impl App {
         self.b
             .task()
             .zip(self.b.agent())
-            .map(|(task, agent)| self.shown_model(task, agent).provider)
+            .map(|(task, agent)| {
+                if agent.thread.is_empty() {
+                    self.shown_model(task, agent).provider
+                } else {
+                    // A newly changed override affects the next turn. Keep WK
+                    // on the provider that owns the displayed TOK reading.
+                    agent.model.provider
+                }
+            })
             .unwrap_or_else(|| {
                 self.cfg
                     .agent_override
@@ -1059,8 +1418,8 @@ impl App {
             self.dirty = true;
         }
     }
-    // Live turns supply readings directly. Only the built-in, enabled Codex
-    // subscription supports an idle refresh without running a model.
+    // A provider switch should never inherit the other CLI's retry delay.
+    // Only bundled connection definitions may run a background quota check.
     pub fn refresh_weekly(&mut self) {
         if self.ws.is_fixture() || !self.cfg.setup_complete || self.setup.is_some() {
             return;
@@ -1069,10 +1428,15 @@ impl App {
         let Some(p) = self.cfg.providers.get(index) else {
             return;
         };
-        if !p.auto
-            || !p.builtin_codex()
+        if !(p.builtin_codex() || p.builtin_claude())
+            || (!p.auto
+                && !self
+                    .b
+                    .task()
+                    .is_some_and(|t| t.approved.contains(&secrets::key_id(p))))
             || self
                 .weekly_check
+                .get(&index)
                 .is_some_and(|last| last.elapsed() < Duration::from_secs(60))
             || p.weekly.is_some_and(|w| {
                 w.used().is_some() && w.observed.elapsed() < Duration::from_secs(300)
@@ -1081,7 +1445,7 @@ impl App {
             return;
         }
         let started = Instant::now();
-        self.weekly_check = Some(started);
+        self.weekly_check.insert(index, started);
         let events = self.events.clone();
         let home = self.ws.home.clone();
         let provider = p.clone();
@@ -1138,27 +1502,55 @@ impl App {
         self.mark();
         true
     }
-    pub fn drain(&mut self) {
-        self.poll_voice();
-        self.poll_clipboard();
-        if let Some(s) = &mut self.shipping
-            && s.poll()
-        {
-            self.dirty = true;
-        }
+    fn drain_updates(&mut self) {
         for _ in 0..256 {
-            if let Ok((id, u)) = self.rx.try_recv() {
-                self.receive(id, u)
+            if let Ok((id, update)) = self.rx.try_recv() {
+                self.receive(id, update)
             } else {
                 break;
             }
         }
+    }
+    pub fn drain(&mut self) {
+        self.poll_voice();
+        self.poll_clipboard();
+        self.poll_commands();
+        if let Some(s) = &mut self.shipping
+            && s.poll()
+        {
+            self.dirty = true;
+            if let Some((uid, summary, text)) = s.checked.take()
+                && let Some(task) = self.b.find_mut(&uid)
+            {
+                if task.check_epoch < summary.serial
+                    && task
+                        .static_checks
+                        .as_ref()
+                        .is_none_or(|s| s.serial <= summary.serial)
+                {
+                    if task.acceptance_active
+                        && let Some(l) = task.acceptance.as_mut()
+                    {
+                        l.read(&self.ws.task_dir(&task.uid).join("work"));
+                        l.recorded(&summary);
+                    }
+                    task.static_checks = Some(Box::new(summary));
+                }
+                if let Some(i) = task.lead_index() {
+                    task.agents[i].post("system", text);
+                    task.dirty = true;
+                }
+                self.mark();
+            }
+        }
+        self.drain_updates();
         while let Ok(msg) = self.results.try_recv() {
             self.dirty = true;
             if !matches!(msg, Background::Weekly(..)) {
                 self.background = self.background.saturating_sub(1);
             }
             match msg {
+                Background::SignedIn(key, ok) => self.verified(&key, ok),
                 Background::Weekly(i, identity, started, usage) => {
                     self.install_weekly(i, &identity, started, usage);
                 }
@@ -1236,6 +1628,8 @@ impl App {
                                 {
                                     provider.cli.clone_from(&choice.provider.cli);
                                 }
+                                let key = secrets::key_id(&provider);
+                                self.signins.verified(&key);
                                 choice.provider = provider;
                                 Stage::Ready
                             }
@@ -1297,6 +1691,28 @@ impl App {
                 self.message = e.to_string();
             }
         }
+        self.retry_signins();
+        for _ in 0..self.pending_workers.len() {
+            let Some((id, request)) = self.pending_workers.pop_front() else {
+                break;
+            };
+            if request.cancelled() || !self.live.contains_key(&id) {
+                continue;
+            }
+            let Some((p, t, a)) = self.b.locate(&id) else {
+                continue;
+            };
+            let task = &mut self.b.projects[p].tasks[t];
+            if task.paused || task.finished() || task.research() || task.lead_index() != Some(a) {
+                continue;
+            }
+            if request.queued(task, &self.live) {
+                self.pending_workers.push_back((id, request));
+                continue;
+            }
+            request.assign(task, &mut self.live);
+            self.mark();
+        }
         self.resume_leads();
         if !self.queued.is_empty() {
             for uid in self.queued.keys().cloned().collect::<Vec<_>>() {
@@ -1349,6 +1765,7 @@ impl App {
             "Capturing changes"
         }
         .into();
+        let secrets = self.cfg.checks.policy(&self.ws.root).secrets().to_vec();
         self.reviews.push(uid.clone());
         self.background += 1;
         let tx = self.events.clone();
@@ -1358,12 +1775,12 @@ impl App {
                     ReviewRequest::Saved(sid) | ReviewRequest::Follow(sid) => sid,
                     ReviewRequest::Capture { active } => {
                         #[cfg(not(any(test, feature = "fixtures")))]
-                        let changes = capture::snapshot(&vcs::manifest(&dir)?, active)?;
+                        let changes = capture::filtered(&vcs::manifest(&dir)?, active, &secrets)?;
                         #[cfg(any(test, feature = "fixtures"))]
                         let changes = if fixture {
                             review::sample_latest(&path, &uid)?
                         } else {
-                            capture::snapshot(&vcs::manifest(&dir)?, active)?
+                            capture::filtered(&vcs::manifest(&dir)?, active, &secrets)?
                         };
                         ensure!(
                             active || refreshing || !changes.is_empty(),
@@ -1372,7 +1789,16 @@ impl App {
                         review::publish(&path, &uid, &changes)?
                     }
                 };
-                Review::open(&path, &uid, sid)
+                let review = Review::open(&path, &uid, sid)?;
+                ensure!(
+                    !review
+                        .files
+                        .iter()
+                        .any(|f| crate::checks::Policy::matches(&secrets, &f.path)
+                            || crate::checks::Policy::matches(&secrets, &f.prev)),
+                    "Protected path in saved snapshot. Refresh PrePR after removing it."
+                );
+                Ok(review)
             };
             let res = run();
             let _ = tx.send(Background::Review(uid, request, res.map(Box::new)));
@@ -1489,11 +1915,11 @@ impl App {
                 Some(r) => r.queued_batch(&queue),
                 None => Review::open(&self.ws.db(), uid, sid)?.queued_batch(&queue),
             };
-            let Some((message, batch)) = batch else {
-                return Ok(());
-            };
+            let (message, batch) = batch.context(
+                "No current open thread matches the queued comment. Check the refreshed review.",
+            )?;
             let id = self.reviewer(uid)?;
-            self.start_agent(&id, message, Some(batch), false)
+            self.start_agent(&id, message, Some(batch), false, None)
         })();
         if let Err(e) = result {
             self.message = format!("Saved. PrePR could not start. {e}");
@@ -1543,13 +1969,24 @@ impl App {
         self.open(FormKind::Feedback, &label, &feedback);
         Ok(())
     }
+    fn refresh_acceptance(&mut self) -> Result<()> {
+        let policy = self.cfg.checks.policy(&self.ws.root);
+        let task = self.b.task_mut().context("No task selected")?;
+        task.acceptance_active = policy.active() && policy.continuity;
+        if task.acceptance_active {
+            task.acceptance
+                .get_or_insert_default()
+                .refresh(&self.ws.task_dir(&task.uid), policy);
+        }
+        Ok(())
+    }
     fn plan(&mut self) -> Result<()> {
-        let file = self.work()?.join("PLAN.md");
-        ensure!(!file.is_symlink(), "Cannot open a linked plan");
+        self.refresh_acceptance()?;
+        let file = crate::workflow::spec(&self.work()?)?;
         self.doc = if file.exists() {
             fs::read_to_string(file)?
         } else {
-            "# Plan\n\n".into()
+            crate::workflow::TEMPLATE.into()
         };
         self.back = self.screen;
         self.go(Screen::Plan);
@@ -1560,10 +1997,8 @@ impl App {
         self.go(Screen::Models);
         self.menu = if self.back == Screen::Menu || self.cfg.agent_override.is_some() {
             0
-        } else if self.b.agent().is_some_and(|a| a.reviewer) {
-            4
         } else {
-            1
+            model_row(self.b.agent().map_or(0, Agent::route))
         };
         self.stage();
         let p = &self.cfg.providers[self.target.provider];
@@ -1572,10 +2007,9 @@ impl App {
         }
     }
     fn stage(&mut self) {
-        self.model_target = self
-            .menu
-            .checked_sub(1)
-            .map_or(ModelTarget::AllTasks, ModelTarget::Route);
+        self.model_target = self.menu.checked_sub(1).map_or(ModelTarget::AllTasks, |i| {
+            ModelTarget::Route(MODEL_ROLES[i].slot)
+        });
         self.target = match self.model_target {
             ModelTarget::Route(i) => self.cfg.routes[i].clone(),
             _ => self
@@ -1610,7 +2044,7 @@ impl App {
         } else {
             self.go(Screen::Models);
             if let ModelTarget::Route(i) = self.model_target {
-                self.menu = i + 1;
+                self.menu = model_row(i);
             }
             self.stage();
         }
@@ -1682,6 +2116,10 @@ impl App {
     }
     pub fn login_finished(&mut self, result: Result<()>) {
         self.dirty = true;
+        if let Some(key) = self.signins.checking.take() {
+            self.recheck_signin(key, result);
+            return;
+        }
         if let Err(e) = result.and_then(|_| self.check_cli())
             && let Some(setup) = &mut self.setup
         {
@@ -1757,7 +2195,7 @@ impl App {
         });
     }
     pub(crate) fn picking_harness_model(&self) -> bool {
-        matches!(self.model_target, ModelTarget::Route(role) if role != 3)
+        matches!(self.model_target, ModelTarget::Route(role) if role != Specialty::Reviewer as usize)
     }
     pub fn model_choices(&self) -> Vec<ModelChoice<'_>> {
         let mut models = vec![];
@@ -1862,6 +2300,13 @@ impl App {
 
     fn submit(&mut self) -> Result<()> {
         use FormKind::*;
+        if let Some(f) = self.form.as_mut() {
+            f.invocation = None;
+        }
+        self.poll_commands();
+        if self.submit_command()? {
+            return Ok(());
+        }
         let f = self.form.as_ref().unwrap();
         ensure!(
             !f.input.pasting(),
@@ -1875,7 +2320,7 @@ impl App {
         let color = f.color;
         let symbol = SYMBOLS[f.symbol].to_string();
         ensure!(
-            !msg.trim().is_empty() || matches!(kind, Other | Plan),
+            !msg.trim().is_empty() || matches!(kind, Other | Plan | CheckCommand),
             "Enter text or press Esc"
         );
         if matches!(
@@ -1970,7 +2415,24 @@ impl App {
             }
             Send => {
                 let id = self.agent_id()?;
+                // The provider can finish while a burst of keys is in the
+                // terminal queue. Route to the latest turn before sending.
+                self.drain_updates();
                 self.launch(&id, msg)?;
+                // Never display a stale chooser between Send and the worker
+                // processing the message. Keep other agents' dialogs in order.
+                self.questions.retain(|q| {
+                    !matches!(&q.kind,
+                    Decision::Reply(owner) | Decision::Worker(owner) if owner == &id)
+                });
+                if let Some(agent) = self.b.agent_mut()
+                    && agent.transient_question
+                {
+                    agent.transient_question = false;
+                    agent.status = State::Running;
+                }
+                self.question_scroll.set(0);
+                self.question_max.set(0);
                 self.scroll = 0;
             }
             Note => {
@@ -1982,13 +2444,27 @@ impl App {
                 self.message = "Note saved. Ask the agent to read notes when needed.".into()
             }
             Plan => {
-                let file = self.work()?.join("PLAN.md");
-                ensure!(!file.is_symlink(), "Linked plan");
+                let file = crate::workflow::spec(&self.work()?)?;
                 let mut tmp = tempfile::NamedTempFile::new_in(self.work()?)?;
                 use std::io::Write;
                 tmp.write_all(msg.as_bytes())?;
                 tmp.persist(file)?;
-                self.doc = msg
+                self.doc = msg;
+                self.refresh_acceptance()?;
+            }
+            Assess => {
+                self.refresh_acceptance()?;
+                let task = self.b.task_mut().context("Missing task")?;
+                ensure!(
+                    !task.running(),
+                    "Wait for the active turn before confirming"
+                );
+                task.acceptance
+                    .as_mut()
+                    .context("No active criteria")?
+                    .confirm(&msg)?;
+                task.dirty = true;
+                self.message = "User assessment saved".into();
             }
             Comment | FileNote | Reply => self.post_review(kind, &msg)?,
             Feedback => {
@@ -2007,6 +2483,7 @@ impl App {
                 self.message = "Feedback sent to PrePR.".into();
             }
             Other => self.answer(None, msg)?,
+            CheckCommand => self.save_check(msg)?,
             Cli => {
                 ensure!(!msg.contains(['\n', '\r']), "Enter an executable path");
                 if let Some(setup) = &mut self.setup {
@@ -2096,6 +2573,49 @@ impl App {
         let q = self.questions.pop_front().context("No pending question")?;
         let yes = i == Some(0);
         match q.kind {
+            Decision::RecoveredProposal(id) => {
+                let (p, t, a) = self.b.locate(&id).context("Proposal expired")?;
+                let task = &mut self.b.projects[p].tasks[t];
+                ensure!(
+                    !task.research()
+                        && !task.finished()
+                        && !task.paused
+                        && task.lead_index() == Some(a)
+                        && !self.live.contains_key(&id),
+                    "The task changed. Ask the Leader for a fresh proposal."
+                );
+                let agent = &mut task.agents[a];
+                let proposal = agent
+                    .history
+                    .last()
+                    .filter(|m| {
+                        m.role == "agent"
+                            && engine::implementation_question(&m.text, false) == q.request.prompt
+                    })
+                    .context("The proposal changed. Ask the Leader again.")?;
+                let prompt = engine::approved_change(&proposal.text);
+                agent.transient_question = false;
+                agent.status = State::Done;
+                task.context_dirty = true;
+                if yes {
+                    self.start_agent(
+                        &id,
+                        Message {
+                            role: "approved-change".into(),
+                            text: prompt,
+                            images: vec![],
+                        },
+                        None,
+                        false,
+                        None,
+                    )?;
+                } else {
+                    if i.is_none() && !value.is_empty() {
+                        agent.post("you", value);
+                    }
+                    agent.post("system", "Change declined. No implementation started.");
+                }
+            }
             Decision::Worker(id) => {
                 if q.request.approval
                     && !yes
@@ -2104,16 +2624,20 @@ impl App {
                     watch.declined = true;
                 }
                 if let Some(tx) = self.live.get(&id) {
-                    let _ = tx.send(Control::Answer(i, value));
+                    tx.send(Control::Answer(q.request.ticket, i, value))
+                        .map_err(|_| anyhow::anyhow!("The question expired. No answer sent."))?;
                     if let Some((p, t, a)) = self.b.locate(&id) {
                         self.b.projects[p].tasks[t].context_dirty = true;
                         let agent = &mut self.b.projects[p].tasks[t].agents[a];
                         agent.status = State::Running;
                     }
+                } else {
+                    anyhow::bail!("The question expired. No answer sent.");
                 }
             }
             Decision::Reply(id) if !value.is_empty() => self.launch(&id, value)?,
             Decision::Reply(_) => {}
+            Decision::SignIn(_) => unreachable!(),
             Decision::PickDelete => {
                 if let Some(which) = i {
                     self.delete(which)?
@@ -2291,13 +2815,15 @@ impl App {
         use TaskAction::*;
         match self.b.task() {
             None => &[],
-            Some(t) if t.finished() => &[Reopen, Clean, ModelOverride, Color],
-            Some(t) if t.paused => &[Resume, Complete, Cancel, ModelOverride, Color],
-            Some(_) => &[Pause, Complete, Cancel, ModelOverride, Color],
+            Some(t) if t.finished() => &[Reopen, Clean, Context, ModelOverride, Color],
+            Some(t) if t.paused => &[Resume, Complete, Cancel, Context, ModelOverride, Color],
+            Some(_) => &[Pause, Complete, Cancel, Context, ModelOverride, Color],
         }
     }
     pub(crate) fn actions(&self) -> impl Iterator<Item = BoardAction> + use<> {
         use BoardAction::*;
+        let sub = self.b.agent().filter(|a| a.is_subtask());
+        let has_sub = sub.is_some();
         let project = self.b.current().is_some();
         let restore = matches!(self.b.removed.last(), Some(Removed::Project(_)));
         [
@@ -2308,7 +2834,25 @@ impl App {
         ]
         .into_iter()
         .flatten()
-        .chain(self.task_actions().iter().copied().map(Task))
+        .chain(
+            self.task_actions()
+                .iter()
+                .copied()
+                .filter(move |action| !has_sub || *action != TaskAction::Context)
+                .map(Task),
+        )
+        .chain(
+            [
+                SubAction::Context,
+                SubAction::Rename,
+                SubAction::Note,
+                SubAction::Stop,
+                SubAction::Remove,
+            ]
+            .into_iter()
+            .filter(move |_| has_sub)
+            .map(Subtask),
+        )
     }
     fn edit_project(&mut self) -> Result<()> {
         let p = self.b.current().context("No project")?;
@@ -2329,7 +2873,10 @@ impl App {
     }
     fn action(&mut self) -> Result<()> {
         let selected = self.actions().nth(self.menu).context("Select an action")?;
-        if !matches!(selected, BoardAction::Task(_)) {
+        if !matches!(
+            selected,
+            BoardAction::Task(_) | BoardAction::Subtask(SubAction::Context)
+        ) {
             self.go(Screen::Home);
         }
         match selected {
@@ -2338,6 +2885,27 @@ impl App {
             BoardAction::RemoveProject => self.delete(2)?,
             BoardAction::RestoreProject => self.undo()?,
             BoardAction::Task(action) => self.task_action(action)?,
+            BoardAction::Subtask(action) => {
+                let a = self
+                    .b
+                    .agent()
+                    .filter(|a| a.is_subtask())
+                    .context("Select a subtask")?;
+                match action {
+                    SubAction::Context => self.open_context()?,
+                    SubAction::Rename => self.edit_agent()?,
+                    SubAction::Note => self.open(FormKind::Note, "Session notes", ""),
+                    SubAction::Remove => self.delete(0)?,
+                    SubAction::Stop => {
+                        self.live
+                            .get(&a.id)
+                            .context("Worker already finished")?
+                            .send(Control::Stop)
+                            .map_err(|_| anyhow::anyhow!("Worker already finished"))?;
+                        self.message = format!("Stopping {}", a.name);
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -2347,6 +2915,7 @@ impl App {
         let id = t.uid.clone();
         let running = t.agents.iter().any(|a| self.live.contains_key(&a.id));
         match action {
+            Context => return self.open_context(),
             Pause => {
                 t.paused = true;
                 t.context_dirty = true;
@@ -2420,13 +2989,14 @@ impl App {
         Ok(())
     }
     pub fn settings_items(&self) -> &'static [&'static str] {
-        const ITEMS: [&str; 7] = [
+        const ITEMS: [&str; 8] = [
             "Keyboard shortcuts",
             "Activity marker",
             "Project badges",
             "Voice input",
             "Color scheme",
             "Font",
+            "Static checks",
             "Harness subtasks",
         ];
         &ITEMS
@@ -2450,7 +3020,7 @@ impl App {
                 "Dictate" => "Start / stop local dictation in an editor",
                 "Task history" => "Show or hide completed and cancelled tasks",
                 "Actions" => "Project and task actions",
-                "Subtask" => "Create a subtask under the lead",
+                "Subtask" => "Create a subtask under the Leader",
                 _ => name,
             };
             items.push((self.cfg.keys[name].as_str(), description));
@@ -2606,6 +3176,17 @@ impl App {
                     return Ok(());
                 }
             }
+            if s.stage == SubmitStage::Choose
+                && name.eq_ignore_ascii_case("r")
+                && self.cfg.checks.policy(&self.ws.root).active()
+                && let Some(task) = self.b.task_mut()
+            {
+                task.check_epoch = crate::checks::serial();
+                if let Some(previous) = &mut task.static_checks {
+                    previous.invalidate()
+                }
+                task.dirty = true;
+            }
             match s.key(&name, key, &self.ws, &self.cfg) {
                 Ok(true) => self.shipping = None,
                 Ok(false) => {}
@@ -2620,6 +3201,9 @@ impl App {
                 return Ok(());
             }
             return self.screen_key(name);
+        }
+        if self.command_keypress(&name) {
+            return Ok(());
         }
         if self.composer().is_some() {
             match name.as_str() {
@@ -2695,6 +3279,9 @@ impl App {
                 }
                 _ => f.input.edit(key),
             }
+            return Ok(());
+        }
+        if self.signin_key(&name) {
             return Ok(());
         }
         if let Some(q) = self.questions.front() {
@@ -2803,6 +3390,27 @@ impl App {
                 }
                 return Ok(());
             }
+            if self.screen == Screen::Context {
+                self.go(self.back);
+                if self.screen == Screen::Actions {
+                    self.menu = self
+                        .actions()
+                        .position(|a| {
+                            matches!(
+                                a,
+                                BoardAction::Task(TaskAction::Context)
+                                    | BoardAction::Subtask(SubAction::Context)
+                            )
+                        })
+                        .unwrap_or(0);
+                }
+                return Ok(());
+            }
+            if self.screen == Screen::Checks {
+                self.go(Screen::Settings);
+                self.menu = 6;
+                return Ok(());
+            }
             self.go(match self.screen {
                 Screen::Home => Screen::Menu,
                 Screen::Settings | Screen::Spaces | Screen::Connections => Screen::Menu,
@@ -2858,6 +3466,12 @@ impl App {
                     }
                 }
             }
+            Screen::Context => {
+                self.scroll_context(delta);
+                if name.eq_ignore_ascii_case("c") {
+                    self.compact_context()?;
+                }
+            }
             Screen::Actions => {
                 self.menu = bounded(self.menu, delta, self.actions().count());
                 if confirm {
@@ -2882,7 +3496,7 @@ impl App {
                 if self.cfg.appearance.change(self.menu, &name) {
                     self.configs_dirty = true;
                     self.mark();
-                } else if self.menu == 6 && matches!(name.as_str(), "Left" | "Right") {
+                } else if self.menu == 7 && matches!(name.as_str(), "Left" | "Right") {
                     self.cfg.max_helpers = bounded(
                         self.cfg.max_helpers,
                         if name == "Left" { -1 } else { 1 },
@@ -2904,8 +3518,42 @@ impl App {
                             self.mark()
                         }
                         3 => self.open(FormKind::VoiceTest, "Test dictation", ""),
+                        6 => self.open_checks(),
                         _ => {}
                     }
+                }
+            }
+            Screen::Checks => {
+                self.menu = bounded(self.menu, delta, self.trust_row() + 1);
+                let toggle = matches!(name.as_str(), "Left" | "Right" | "Space" | " ");
+                if self.menu == self.trust_row() {
+                    if confirm || toggle {
+                        let roots = &mut self.cfg.checks.trusted_roots;
+                        if !roots.remove(&self.ws.root) {
+                            roots.insert(self.ws.root.clone());
+                        }
+                        self.configs_dirty = true;
+                        self.mark();
+                    }
+                } else if self.menu >= crate::checks::ALL.len() {
+                    self.configure_check(&name, confirm, toggle);
+                } else if confirm {
+                    let cmd = self.cfg.checks.tool(self.menu).command;
+                    self.open(
+                        FormKind::CheckCommand,
+                        "Tool and arguments   Empty restores automatic selection",
+                        &cmd,
+                    );
+                } else if toggle {
+                    let tool = self.cfg.checks.tool_mut(self.menu);
+                    tool.enabled = !tool.enabled;
+                    self.configs_dirty = true;
+                    self.mark();
+                } else if name.eq_ignore_ascii_case("r") {
+                    self.cfg.checks.reset(self.menu);
+                    self.configs_dirty = true;
+                    self.mark();
+                    self.message = "Automatic tool selection restored".into();
                 }
             }
             Screen::Keys => {
@@ -2985,7 +3633,7 @@ impl App {
             }
             Screen::Models => {
                 if delta != 0 {
-                    self.menu = bounded(self.menu, delta, 7);
+                    self.menu = bounded(self.menu, delta, MODEL_ROLES.len() + 1);
                     self.stage()
                 }
                 match name.as_str() {
@@ -3073,9 +3721,18 @@ impl App {
                         self.doc.lines().count().max(1)
                     },
                 );
-                if self.screen == Screen::Plan && confirm {
+                if self.screen == Screen::Plan
+                    && name.eq_ignore_ascii_case("v")
+                    && self.b.task().is_some_and(|t| t.acceptance_active)
+                {
+                    self.open(
+                        FormKind::Assess,
+                        "Mark the next item passed   Type its ID to confirm",
+                        "",
+                    );
+                } else if self.screen == Screen::Plan && confirm {
                     let body = self.doc.clone();
-                    self.open(FormKind::Plan, "Edit PLAN.md", &body)
+                    self.open(FormKind::Plan, "Edit spec.md", &body)
                 }
             }
         }
@@ -3148,6 +3805,30 @@ impl App {
             .sum::<usize>()
             .saturating_sub(rows)
     }
+    fn edit_agent(&mut self) -> Result<()> {
+        let a = self.b.agent().context("Select an agent")?;
+        let (s, c, k) = (
+            a.name.clone(),
+            a.color,
+            SYMBOLS
+                .iter()
+                .position(|s| *s == a.symbol)
+                .unwrap_or_default(),
+        );
+        self.open(
+            FormKind::Rename,
+            if a.is_subtask() {
+                "Edit subtask"
+            } else {
+                "Edit agent"
+            },
+            &s,
+        );
+        let f = self.form.as_mut().unwrap();
+        f.color = c;
+        f.symbol = k;
+        Ok(())
+    }
     fn home(&mut self, key: &str, delta: isize) -> Result<()> {
         if matches!(key, "Tab" | "Shift+Tab")
             || key.len() == 1 && key.as_bytes()[0].is_ascii_digit()
@@ -3182,6 +3863,14 @@ impl App {
                 .min(self.history_limit());
             return Ok(());
         }
+        if key == "/"
+            && !self.cfg.keys.values().any(|s| s == key)
+            && self.b.agent().is_some()
+            && self.cfg.setup_complete
+        {
+            self.open(FormKind::Send, "", "/");
+            return Ok(());
+        }
         let name = match key {
             "Enter" | "?" => key,
             _ => KEYS
@@ -3195,12 +3884,15 @@ impl App {
             }
             "Enter" => {
                 let id = self.agent_id()?;
+                if self.reopen_signin(&id) {
+                    return Ok(());
+                }
                 let a = self.b.agent().unwrap();
                 if a.status == State::Waiting
-                    && let Some(msg) = a.history.last()
+                    && let Some(text) = a.last_reply()
                 {
                     self.questions.push_back(Choice {
-                        request: Request::from_text(&msg.text),
+                        request: Request::from_text(text),
                         kind: Decision::Reply(id),
                     });
                 } else {
@@ -3214,29 +3906,7 @@ impl App {
                 self.job_id()?;
                 self.open(FormKind::Subtask, "New subtask name", "")
             }
-            "Rename" => {
-                let a = self.b.agent().context("Select an agent")?;
-                let (s, c, k) = (
-                    a.name.clone(),
-                    a.color,
-                    SYMBOLS
-                        .iter()
-                        .position(|s| *s == a.symbol)
-                        .unwrap_or_default(),
-                );
-                self.open(
-                    FormKind::Rename,
-                    if a.is_subtask() {
-                        "Edit subtask"
-                    } else {
-                        "Edit agent"
-                    },
-                    &s,
-                );
-                let f = self.form.as_mut().unwrap();
-                f.color = c;
-                f.symbol = k;
-            }
+            "Rename" => self.edit_agent()?,
             "Note" => {
                 self.agent_id()?;
                 self.open(FormKind::Note, "Session notes", "")
@@ -3252,6 +3922,12 @@ impl App {
             "Review" => self.capture(false)?,
             "Task history" => {
                 self.b.show_history = !self.b.show_history;
+                if !self.b.show_history
+                    && self.b.agent().is_some_and(Agent::retired)
+                    && let Some(t) = self.b.task_mut()
+                {
+                    t.selected = t.lead_index().unwrap_or_default();
+                }
                 self.b.select(0);
                 self.scroll = 0;
                 self.mark()
@@ -3267,7 +3943,13 @@ impl App {
                 self.go(Screen::Actions);
                 self.menu = self
                     .actions()
-                    .position(|a| matches!(a, BoardAction::Task(_)))
+                    .position(|a| {
+                        if self.b.agent().is_some_and(Agent::is_subtask) {
+                            matches!(a, BoardAction::Subtask(_))
+                        } else {
+                            matches!(a, BoardAction::Task(_))
+                        }
+                    })
                     .unwrap_or(0);
             }
             "?" => {
@@ -3331,7 +4013,8 @@ impl App {
                     self.open(Comment, &format!("Comment on {side} line {line}"), "");
                 }
             }
-            "t" => r.filter(!r.hide_tests)?,
+            "t" => r.toggle_filter(review::FileFilter::Code)?,
+            "T" => r.toggle_filter(review::FileFilter::Tests)?,
             "1" | "2" | "3" => r.mode(key.as_bytes()[0] - b'1'),
             "PageUp" | "PageDown" => {
                 r.files_focus = false;
@@ -3357,7 +4040,44 @@ impl App {
                     !self.reviews.contains(&task.uid),
                     "Wait for the current review to load"
                 );
-                self.shipping = Some(Submission::new(&self.ws, task, r, &self.cfg)?);
+                if task
+                    .static_checks
+                    .as_ref()
+                    .is_some_and(|s| s.release.is_some())
+                {
+                    ensure!(
+                        !task.paused
+                            && !task.finished()
+                            && !r.files.is_empty()
+                            && task.snapshot == Some(r.sid)
+                            && task.uid == r.uid,
+                        "Refresh PrePR first"
+                    );
+                    ensure!(
+                        !task.agents.iter().any(|a| self.live.contains_key(&a.id))
+                            && !self.queued.contains_key(&task.uid),
+                        "Wait for active agents before full regression."
+                    );
+                    let lead = task.lead_index().context("Missing task Leader")?;
+                    let id = task.agents[lead].id.clone();
+                    let sid = r.sid;
+                    self.start_agent(
+                        &id,
+                        Message {
+                            role: "release-check".into(),
+                            text: "Verify the release candidate".into(),
+                            images: vec![],
+                        },
+                        None,
+                        false,
+                        None,
+                    )?;
+                    self.release_checks.insert(id, sid);
+                    self.message =
+                        "Checking full regression before Submit. You can keep reviewing.".into();
+                } else {
+                    self.shipping = Some(Submission::new(&self.ws, task, r, &self.cfg)?);
+                }
             }
             "F" => self.feedback()?,
             "A" => {
@@ -3413,6 +4133,41 @@ fn finish_paste(app: &mut App) {
         app.poll_clipboard();
         thread::sleep(Duration::from_millis(1));
     }
+}
+
+#[test]
+fn finished_inbox_preserves_follow_ups_and_respects_stop() -> Result<()> {
+    for stopped in [false, true] {
+        let mut app = App::new(Workspace::fixture()?)?;
+        let agent = app.b.agent_mut().unwrap();
+        agent.status = State::Running;
+        agent.post("you", "late instruction");
+        let id = agent.id.clone();
+        let (tx, rx) = mpsc::channel();
+        tx.send(Control::Steer("late instruction".into()))?;
+        if stopped {
+            tx.send(Control::Stop)?;
+        }
+        app.live.insert(id.clone(), tx);
+        app.receive(id.clone(), Update::Finished(State::Done, String::new(), rx));
+        assert_eq!(app.live.contains_key(&id), !stopped);
+        let agent = app.b.agent().unwrap();
+        assert_eq!(
+            agent
+                .history
+                .iter()
+                .filter(|m| m.text == "late instruction")
+                .count(),
+            1
+        );
+        if stopped {
+            assert_eq!(agent.status, State::Interrupted);
+            assert!(agent.history.last().unwrap().text.contains("Resend"));
+        } else {
+            app.live[&id].send(Control::Stop)?;
+        }
+    }
+    Ok(())
 }
 
 #[test]

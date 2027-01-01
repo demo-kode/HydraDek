@@ -227,11 +227,16 @@ if __name__ == "__main__":
     assert not os.getenv("HYDRADEK_HOME") and not state.exists(), "Profile must be fresh"
     base = Path(tempfile.mkdtemp()) / "acceptance"
     root, repo = prepare(base)
-    ui = Terminal(root, app)
+    # Exercise the installed command the way a user starts it. An absolute
+    # executable path would skip shell lookup and could hide a broken launcher.
+    ui = Terminal(root, os.environ["COMSPEC"] if WIN else "/bin/sh")
     try:
+        ui.send("hdek\r" if WIN else "exec hdek\r")
         ui.wait("Agent setup")
         ui.wait("Choose an agent CLI")
         assert "Codex" in ui.view() and "Claude Code" in ui.view()
+        assert (root / ".hydradek" / "workspace.json").is_file()
+        print("PASS bare hdek command opens the terminal's working folder")
         print("PASS fresh profile, default data path, interactive setup, both CLI options")
     except:
         print(ui.view())

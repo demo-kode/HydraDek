@@ -22,8 +22,8 @@
 
 To add support for resumable uploads, Codex updates `sync-cli` while Claude changes `storage-api`. A third agent tests what happens when the connection drops.
 
-- **Git worktrees** keep parallel tasks isolated. The lead finds the repos it needs and creates a worktree in each. Subtasks share the worktrees and a short progress summary.
-- **Model routing** assigns a model and reasoning effort to each role. The lead can delegate up to three subtasks by default. Override routing to use one model for the whole task.
+- **Git worktrees** keep parallel tasks isolated. The lead finds the repos it needs and creates a worktree in each. Coders and Testers use separate temporary branches. Verified changes land on a local project branch for the next task.
+- **Model routing** assigns a model and reasoning effort to each role. By default, the lead can run five subtasks at a time per task. Override routing to use one model for the whole task.
 - **Live conversations** let you steer any agent mid-run. A monitor can watch a build while you keep working with the lead.
 
 ## Review while agents work
@@ -56,4 +56,6 @@ Agents can run commands and send code to the providers you enable.
 
 ---
 
-Rust · [GPLv3](LICENSE) · © 2026 demo-kode
+Rust · [GPL-3.0-only](LICENSE) · © 2026 demo-kode
+
+The [release packages](https://github.com/demo-kode/HydraDek/releases) include third-party notices. Each release provides a matching source archive. See [source and attribution](PACKAGING.md#source-and-attribution).

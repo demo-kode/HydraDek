@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packaging"))
 sys.path.insert(0, str(ROOT / "scripts"))
 import build  # noqa: E402
+import audit_notices  # noqa: E402
 import check_release  # noqa: E402
 import release  # noqa: E402
 
@@ -72,6 +73,15 @@ class ReleaseTests(unittest.TestCase):
             stream.addfile(link)
         with self.assertRaisesRegex(ValueError, "Unsupported"):
             release.unpack(path, self.path / "extracted")
+
+    def test_distribution_notices(self):
+        self.assertIn("Copyright © 2005-2020 Rich Felker", audit_notices.check_runtime())
+        for name in ("LICENSE", "THIRD-PARTY.txt", "PROMPT-TERMINAL-LICENSE.txt",
+                     "copyright", "RUNTIME-NOTICES.txt", "COPYRIGHT-library.html",
+                     *(f"{family}-OFL.txt" for family in check_release.FONTS)):
+            self.assertIn(name, check_release.DOCS | {f"{family}-OFL.txt" for family in check_release.FONTS})
+            with self.assertRaises(ValueError, msg=name):
+                check_release.check_notice(name, b"truncated notice")
 
     def test_debian_directories_precede_children(self):
         from types import SimpleNamespace

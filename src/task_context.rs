@@ -4,7 +4,10 @@ use crate::{
     vcs,
 };
 use anyhow::{Result, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+mod ledger;
+pub use ledger::Ledger;
 use std::{
     collections::BTreeMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -29,6 +32,8 @@ struct Progress {
 pub struct Snapshot {
     goal: String,
     agents: Vec<Progress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next: Option<String>,
 }
 
 pub(crate) fn compact(text: &str, limit: usize) -> String {
@@ -104,6 +109,11 @@ impl Snapshot {
             .collect();
         Self {
             goal: compact(&task.title, 128),
+            next: task
+                .acceptance
+                .as_deref()
+                .filter(|_| task.acceptance_active)
+                .and_then(Ledger::handoff),
             agents,
         }
     }
@@ -135,10 +145,17 @@ impl Snapshot {
         };
         seen.retain(|id, _| id.is_empty() || self.agents.iter().any(|a| &a.id == id));
         let mut packet = PREFIX.to_owned();
-        let goal = fingerprint(&self.goal);
+        let goal = fingerprint(&(&self.goal, &self.next));
         if seen.get("") != Some(&goal) {
             packet.push_str("Goal ");
             packet.push_str(&serde_json::to_string(&self.goal).ok()?);
+            if let Some(note) = &self.next {
+                let line = serde_json::to_string(note).ok()?;
+                if packet.len() + line.len() + 8 <= MAX_UPDATE {
+                    packet.push_str("\nNext ");
+                    packet.push_str(&line);
+                }
+            }
             seen.insert(String::new(), goal);
         }
         for a in &self.agents {

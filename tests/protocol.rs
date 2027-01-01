@@ -26,7 +26,10 @@ fn run(claude: bool, msg: &str) -> (String, u64, State) {
     let mut live = std::collections::HashMap::new();
     Run {
         agent: task.agents[0].clone(),
+        research: false,
         delegated: false,
+        verification: None,
+        resume_check: false,
         task_context: None,
         settings,
         tx,
@@ -62,11 +65,12 @@ fn run(claude: bool, msg: &str) -> (String, u64, State) {
                 assert!(request.approval);
                 assert!(request.prompt.contains("fixture example"));
                 assert!(!request.prompt.contains("null"));
-                ctl.send(Control::Answer(Some(1), "No".into())).unwrap();
+                ctl.send(Control::Answer(request.ticket, Some(1), "No".into()))
+                    .unwrap();
             }
             Update::Tokens(n) => tokens += n,
             Update::Context(usage) => context = usage,
-            Update::Finished(state, detail) => {
+            Update::Finished(state, detail, _) => {
                 assert!(detail.is_empty(), "{detail}");
                 let expected = if claude {
                     (90, 200_000)

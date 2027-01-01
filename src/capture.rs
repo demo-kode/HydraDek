@@ -265,10 +265,19 @@ fn working(repo: &Path, e: &Entry, active: bool) -> Result<Content> {
     }
     Ok(content)
 }
-fn capture_repo(r: &Repo, active: bool) -> Result<Vec<Change>> {
+fn capture_repo(r: &Repo, active: bool, secrets: &[String]) -> Result<Vec<Change>> {
     verify(r)?;
     let head = git(&r.path, &["rev-parse", "HEAD"])?;
     let rows = list(r)?;
+    for entry in &rows {
+        ensure!(
+            ![&entry.path, &entry.from]
+                .iter()
+                .any(|path| crate::checks::Policy::matches(secrets, path)),
+            "Protected path changed in {}. Remove it from the candidate before review.",
+            r.name
+        );
+    }
     let (old, fresh) = rayon::join(
         || old_contents(&r.path, &rows),
         || {
@@ -301,6 +310,19 @@ pub fn capture(repos: &[Repo]) -> Result<Vec<Change>> {
     snapshot(repos, false)
 }
 pub(crate) fn snapshot(repos: &[Repo], active: bool) -> Result<Vec<Change>> {
+    filtered(repos, active, &[])
+}
+pub(crate) fn digest(files: &[Change]) -> Vec<u8> {
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let mut h = Sha256::new();
+    for f in files {
+        h.update(f.key());
+    }
+    h.finalize().to_vec()
+}
+pub(crate) fn filtered(repos: &[Repo], active: bool, secrets: &[String]) -> Result<Vec<Change>> {
     if !active && repos.is_empty() {
         bail!("No worktrees yet. Send instructions to an agent first.")
     }
@@ -309,8 +331,8 @@ pub(crate) fn snapshot(repos: &[Repo], active: bool) -> Result<Vec<Change>> {
         .map(|repo| {
             // A save, rename or commit can race the Git scan. Retry only
             // this repository once, without pausing any agents.
-            match capture_repo(repo, active) {
-                Err(_) if active => capture_repo(repo, active)
+            match capture_repo(repo, active, secrets) {
+                Err(_) if active => capture_repo(repo, active, secrets)
                     .with_context(|| format!("Could not snapshot {}. Try refreshing.", repo.name)),
                 result => result,
             }

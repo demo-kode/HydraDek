@@ -6,7 +6,6 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::HashSet,
-    path::Path,
     process::{Command, Stdio},
 };
 
@@ -16,31 +15,15 @@ pub(super) struct Target {
     pub head: String,
     pub remote: String,
     pub count: usize,
-    tree: String,
+    pub(super) tree: String,
     index: String,
     pub github: Option<String>,
 }
 
 fn github(remote: &str) -> Result<String> {
-    let slug = [
-        "https://github.com/",
-        "git@github.com:",
-        "ssh://git@github.com/",
-    ]
-    .iter()
-    .find_map(|prefix| remote.strip_prefix(prefix))
-    .context("PR creation needs a GitHub origin. You can still commit or push.")?;
-    let slug = slug.trim_end_matches('/');
-    let slug = slug.strip_suffix(".git").unwrap_or(slug);
-    let (owner, repo) = slug.split_once('/').context("Expected owner/repository")?;
-    ensure!(
-        [owner, repo].iter().all(|s| !s.is_empty()
-            && !s.starts_with(['-', '.'])
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))),
-        "Invalid GitHub repository"
-    );
-    Ok(slug.to_owned())
+    vcs::github_slug(remote)
+        .map(str::to_owned)
+        .context("PR creation needs a GitHub origin. You can still commit or push.")
 }
 
 // Compare the full snapshot, including hidden tests, binary files, renames
@@ -57,7 +40,7 @@ fn verify_snapshot(job: &Job, repos: &[Repo]) -> Result<()> {
     let expected = q
         .query_map([sid], |r| r.get::<_, Vec<u8>>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let files = capture::capture(repos)?;
+    let files = capture::filtered(repos, false, &job.secrets)?;
     ensure!(
         files.iter().map(capture::Change::key).eq(expected),
         "Changes since review. Refresh PrePR and check the new diff."
@@ -67,7 +50,7 @@ fn verify_snapshot(job: &Job, repos: &[Repo]) -> Result<()> {
 
 // Build a candidate tree in a disposable index. The checkout, branch and
 // existing staged changes are untouched while the user checks the proposal.
-fn tree(repo: &Repo, index: &str) -> Result<String> {
+pub(crate) fn tree(repo: &Repo, index: &str) -> Result<String> {
     let scratch = tempfile::tempdir()?;
     let staged = |args: &[&str]| -> Result<String> {
         let out = vcs::command(&repo.path)
@@ -92,20 +75,7 @@ fn target(repo: &Repo, action: Action) -> Result<Target> {
     let head = git(dir, &["rev-parse", "HEAD"])?;
     git(dir, &["merge-base", "--is-ancestor", &repo.base, &head])
         .context("Task branch no longer descends from its base")?;
-    let git_dir = git(dir, &["rev-parse", "--absolute-git-dir"])?;
-    ensure!(
-        ![
-            "MERGE_HEAD",
-            "REVERT_HEAD",
-            "CHERRY_PICK_HEAD",
-            "rebase-merge",
-            "rebase-apply",
-            "sequencer"
-        ]
-        .iter()
-        .any(|f| Path::new(&git_dir).join(f).exists()),
-        "Finish the current Git operation first"
-    );
+    vcs::check_operation(dir)?;
     let index = git(dir, &["write-tree"]).context("Resolve conflicts before submitting")?;
     let tree = tree(repo, &index)?;
     let old = git(dir, &["rev-parse", "HEAD^{tree}"])?;
@@ -172,6 +142,9 @@ fn target(repo: &Repo, action: Action) -> Result<Target> {
 fn inspect(job: &Job) -> Result<Vec<Target>> {
     let repos = vcs::manifest(&job.dir)?;
     ensure!(!job.messages.is_empty(), "Select a repository");
+    if !job.secrets.is_empty() {
+        verify_snapshot(job, &repos)?;
+    }
     let mut targets = Vec::new();
     for msg in &job.messages {
         let repo = repos
@@ -179,9 +152,11 @@ fn inspect(job: &Job) -> Result<Vec<Target>> {
             .find(|r| r.name == msg.repo)
             .context("Task checkout missing")?;
         ensure!(
-            ["hydradek", "cdesk"]
-                .iter()
-                .any(|prefix| repo.branch == format!("{prefix}/task-{}", &job.uid[..12])),
+            job.uid.len() == 16
+                && job.uid.bytes().all(|x| x.is_ascii_hexdigit())
+                && ["hydradek", "cdesk"]
+                    .iter()
+                    .any(|prefix| repo.branch == format!("{prefix}/task-{}", &job.uid[..12])),
             "Expected the task branch"
         );
         targets.push(target(repo, job.action).with_context(|| repo.name.clone())?);
@@ -433,6 +408,7 @@ mod tests {
             dir: Default::default(),
             db: Default::default(),
             uid: "fixture".into(),
+            secrets: vec![],
             sid: 0,
             action: Action::Pr,
             fixture: true,

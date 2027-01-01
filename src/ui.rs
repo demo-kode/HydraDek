@@ -5,7 +5,7 @@ use crate::{
     data::*,
     input::{InputMode, TextInput},
     markdown::{Markup, display_text, emphasis},
-    review::{Review, Row},
+    review::{FileFilter, Review, Row},
     selection::{Group, Surface},
     setup::Stage,
 };
@@ -19,6 +19,7 @@ use std::collections::VecDeque;
 use std::sync::LazyLock;
 use unicode_width::UnicodeWidthStr;
 mod connections;
+mod context;
 mod submission;
 const INK: Color = Rgb(239, 245, 252);
 const DIM: Color = Rgb(175, 193, 211);
@@ -311,8 +312,8 @@ impl ProjectTab {
     fn new(p: &Project, badge_mode: usize) -> Self {
         let (mut total, mut running, mut waiting) = (0, 0, false);
         for task in p.tasks.iter().filter(|t| !t.finished()) {
-            total += task.agents.len();
-            for agent in &task.agents {
+            for agent in task.agents.iter().filter(|a| !a.retired()) {
+                total += 1;
                 running += usize::from(agent.status == State::Running);
                 waiting |= agent.status == State::Waiting;
             }
@@ -417,10 +418,11 @@ fn side(f: &mut Frame, area: Rect, app: &App) {
     fill(f, area, SIDE);
     let mut heading = vec![fg("  Tasks    ", BLUE).bold()];
     if app.b.show_history
-        || app
-            .b
-            .current()
-            .is_some_and(|p| p.tasks.iter().any(Task::finished))
+        || app.b.current().is_some_and(|p| {
+            p.tasks
+                .iter()
+                .any(|t| t.finished() || t.agents.iter().any(Agent::retired))
+        })
     {
         let label = if app.b.show_history {
             "Hide history"
@@ -480,11 +482,31 @@ fn side(f: &mut Frame, area: Rect, app: &App) {
             SIDE,
         ));
         for (ai, a) in t.agents.iter().enumerate() {
+            if !app.b.visible_agent(a) {
+                continue;
+            }
             let sel = ti == p.selected && ai == t.selected;
             if sel {
                 selected = lines.len()
             }
-            let (state, color) = status(a, app);
+            let (mut state, mut color) = status(a, app);
+            if t.lead_index() == Some(ai)
+                && a.status == State::Done
+                && app.cfg.checks.policy(&app.ws.root).active()
+                && let Some(summary) = t.static_checks.as_deref().filter(|s| s.evidence.is_some())
+            {
+                let v = if summary.configured(&app.cfg.checks, &app.ws.root) {
+                    summary.verdict()
+                } else {
+                    crate::checks::verdict::Verdict::Stale
+                };
+                state = format!("Last {}", v.label());
+                color = if v == crate::checks::verdict::Verdict::Passed {
+                    MINT
+                } else {
+                    GOLD
+                };
+            }
             let icon = if !a.symbol.is_empty() {
                 &a.symbol
             } else if a.color > 0 {
@@ -602,10 +624,10 @@ fn home(f: &mut Frame, a: Rect, app: &App, links: &mut Surface) {
         vec![
             fg(format!("  {}   ", agent.name), INK).bold(),
             fg(
-                if agent.specialty == Some(Specialty::Monitor)
-                    && !agent.name.eq_ignore_ascii_case("Monitor")
+                if agent.specialty == Some(Specialty::Watcher)
+                    && !agent.name.eq_ignore_ascii_case(Specialty::Watcher.label())
                 {
-                    "Monitor   "
+                    "Watcher   "
                 } else {
                     ""
                 },
@@ -797,6 +819,100 @@ fn code(
     parts.extend(syntax(raw, field.width as usize));
     line(f, a, parts, bg)
 }
+// Use the same list in inline and modal prompts. Reserve layout rows so
+// links and mouse selection in the transcript stay aligned with visible text.
+fn command_panel(f: &mut Frame, area: Rect, app: &App, above: bool) -> Rect {
+    let Some(menu) = app.command_matches() else {
+        return area;
+    };
+    let room = area.height.saturating_sub(if above { 2 } else { 1 });
+    if room == 0 {
+        return area;
+    }
+    let n = menu.items.len();
+    let show_header = room >= 2;
+    let count = room
+        .saturating_sub(u16::from(show_header))
+        .min(n.clamp(1, 6) as u16);
+    let height = count + u16::from(show_header);
+    let rest = area.height - height;
+    let panel = rect(area, 0, if above { rest } else { 0 }, area.width, height);
+    fill(f, panel, SIDE);
+    if show_header {
+        let hint = if menu.hint.is_empty() {
+            "Tab  Complete    Esc  Hide"
+        } else {
+            menu.hint
+        };
+        let position = if n > count as usize {
+            format!("  {}/{}", menu.at + 1, n)
+        } else {
+            String::new()
+        };
+        label(
+            f,
+            row(panel, 0),
+            format!("  {}{}    {hint}", safe(&menu.provider), position),
+            BLUE,
+            SELECT,
+        );
+    }
+    if n == 0 {
+        label(
+            f,
+            row(panel, height - 1),
+            if menu.hint.is_empty() {
+                "  No matches"
+            } else {
+                menu.hint
+            },
+            DIM,
+            SIDE,
+        )
+    } else {
+        let first = window(n, menu.at, count);
+        let rows = menu
+            .items
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(count as usize);
+        let width = area.width as usize;
+        let name_width = rows
+            .clone()
+            .map(|(_, e)| e.name.width() + 1)
+            .max()
+            .unwrap_or(0)
+            .min((width / 2).max(15));
+        for (i, e) in rows {
+            let selected = menu.at == i;
+            let tag = if width >= 56 {
+                format!("{:7} ", e.source())
+            } else {
+                String::new()
+            };
+            let name = clip(&format!("/{}", e.name), name_width);
+            let padding = " ".repeat(name_width.saturating_sub(name.width()) + 2);
+            let desc = clip(
+                &safe(&e.description),
+                width.saturating_sub(name_width + tag.len() + 5),
+            );
+            line(
+                f,
+                row(panel, (i - first) as u16 + u16::from(show_header)),
+                vec![
+                    fg(if selected { " > " } else { "   " }, MINT),
+                    fg(name, if selected { MINT } else { BLUE }).bold(),
+                    fg(padding, DIM),
+                    fg(tag, DIM),
+                    fg(desc, INK),
+                ],
+                if selected { SELECT } else { SIDE },
+            );
+        }
+    }
+    rect(area, 0, if above { 0 } else { height }, area.width, rest)
+}
 fn with_composer(f: &mut Frame, area: Rect, app: &App, links: &mut Surface) -> Rect {
     let Some(form) = app.composer() else {
         return area;
@@ -814,7 +930,7 @@ fn with_composer(f: &mut Frame, area: Rect, app: &App, links: &mut Surface) -> R
         SIDE,
         links,
     );
-    rect(area, 0, 0, area.width, top)
+    command_panel(f, rect(area, 0, 0, area.width, top), app, true)
 }
 
 // Discussion rows are display-only. The diff's cursor, line numbers, gaps
@@ -960,6 +1076,9 @@ fn draw_inline(f: &mut Frame, area: Rect, messages: Vec<InlineMessage>, surface:
         y += m.height;
     }
 }
+fn filter_key(key: &str) -> &str {
+    if key == "T" { "Shift+T" } else { key }
+}
 fn review(f: &mut Frame, a: Rect, app: &App, links: &mut Surface) {
     let Some(r) = &app.rev else { return };
     let outdated = r.threads.iter().filter(|t| t.outdated).count();
@@ -981,24 +1100,41 @@ fn review(f: &mut Frame, a: Rect, app: &App, links: &mut Surface) {
     links.panel(pane);
     links.panel(body);
     fill(f, pane, SIDE);
+    let mode = match r.filter {
+        FileFilter::Code => "Tests hidden",
+        FileFilter::Tests => "Tests only",
+        FileFilter::All => "All files",
+    };
+    let count = format!("{}/{}", r.visible.len(), r.files.len());
+    let heading = format!("  Files {count}  {mode}");
     label(
         f,
         row(pane, 0),
-        format!(
-            "  Files  {}   {}",
-            r.visible.len(),
-            if r.hide_tests { "Tests hidden" } else { "All" }
-        ),
+        if heading.len() <= w as usize {
+            heading
+        } else {
+            let kind = match r.filter {
+                FileFilter::Code => "Code",
+                FileFilter::Tests => "Tests",
+                FileFilter::All => "All",
+            };
+            format!(" Files {kind} {count}")
+        },
         if r.files_focus { BLUE } else { INK },
         SELECT,
     );
     let Some(file) = r.file() else {
         let hint = if r.files.is_empty() {
             format!("  No changes yet. {refresh} to refresh.")
+        } else if r.filter == FileFilter::Tests {
+            format!(
+                "  No test files. Press {} to show code.",
+                filter_key(&app.cfg.review_keys["Toggle code"])
+            )
         } else {
             format!(
                 "  No files visible. Press {} to show tests.",
-                app.cfg.review_keys["Toggle tests"]
+                filter_key(&app.cfg.review_keys["Toggle tests"])
             )
         };
         label(f, row(body, 2), hint, GOLD, BG);
@@ -1216,9 +1352,12 @@ fn review(f: &mut Frame, a: Rect, app: &App, links: &mut Surface) {
 }
 
 fn list(f: &mut Frame, a: Rect, items: &[String], sel: usize) {
-    let start = window(items.len(), sel, a.height);
+    list_section(f, a, items, 0, sel);
+}
+fn list_section(f: &mut Frame, a: Rect, items: &[String], offset: usize, sel: usize) {
+    let start = window(items.len(), sel.saturating_sub(offset), a.height);
     for (i, item) in items.iter().enumerate().skip(start).take(a.height as usize) {
-        let active = i == sel;
+        let active = offset + i == sel;
         line(
             f,
             row(a, (i - start) as u16),
@@ -1236,16 +1375,23 @@ fn list(f: &mut Frame, a: Rect, items: &[String], sel: usize) {
 fn nav_width(area: Rect) -> u16 {
     (area.width / 3).clamp(20, 36)
 }
-fn split_pane(f: &mut Frame, a: Rect, name: &str, left: &[String], sel: usize) -> Rect {
+fn pane_areas(f: &mut Frame, a: Rect, name: &str) -> (Rect, Rect) {
     label(f, row(a, 0), format!("  {name}"), BLUE, SELECT);
     let w = nav_width(a);
     let nav = rect(a, 0, 2, w, a.height);
     fill(f, nav, SIDE);
+    (nav, rect(a, w + 3, 2, a.width.saturating_sub(1), a.height))
+}
+fn split_pane(f: &mut Frame, a: Rect, name: &str, left: &[String], sel: usize) -> Rect {
+    let (nav, right) = pane_areas(f, a, name);
     list(f, nav, left, sel);
-    rect(a, w + 3, 2, a.width.saturating_sub(1), a.height)
+    right
 }
 fn pane(f: &mut Frame, a: Rect, name: &str, left: &[String], sel: usize, lines: &[String]) {
     let right = split_pane(f, a, name, left, sel);
+    pane_details(f, right, lines);
+}
+fn pane_details(f: &mut Frame, right: Rect, lines: &[String]) {
     let text = lines
         .iter()
         .map(|s| safe(s))
@@ -1263,13 +1409,18 @@ fn title(app: &App) -> Vec<String> {
     match app.screen{
         Screen::Menu=>names(&[["Choose colors, fonts, shortcuts and agent preferences.","Manage CLI logins, API keys and automatic routing.","Choose models, reasoning effort and Agent Override.","Save or apply a workspace template.","Browse board and review shortcuts.","Save this workspace and exit HydraDek."][app.menu]]),
         Screen::Settings if app.menu==6 => vec![
+            "Static checks".into(),
+            "Run local tools on changed repositories between Tester and Reviewer.".into(),
+            "Enter   Configure checks and commands".into(),
+        ],
+        Screen::Settings if app.menu==7 => vec![
             if app.cfg.max_helpers == 0 {
                 "Automatic subtasks    Off".into()
             } else {
-                format!("Max automatic subtasks    {}", app.cfg.max_helpers)
+                format!("Concurrent subtasks    {}", app.cfg.max_helpers)
             },
             format!("Left / Right    0 to {MAX_HELPERS}    0 turns delegation off"),
-            "Monitors use a slot. You can still message the lead.".into(),
+            "Watchers count. Finished subtasks free their slots.".into(),
             "Subtasks use their role in Models. Overrides turn delegation off.".into(),
             "Applies on the next run. Manual agents and PrePR are separate.".into(),
         ],
@@ -1306,12 +1457,23 @@ fn title(app: &App) -> Vec<String> {
                     let Some(Removed::Project(p)) = app.b.removed.last() else { return vec![] };
                     return vec![p.name.clone(), "Restore this project and its tasks to the board.".into()];
                 }
+                Some(BoardAction::Subtask(action)) => {
+                    let Some(a)=app.b.agent() else{return vec![]};
+                    return vec![format!("Sub-task  {}",a.name),action.hint().into()]
+                }
                 Some(BoardAction::Task(action)) => action,
                 None => return vec![],
             };
             let Some(t) = app.b.task() else { return vec![] };
             let mut info = vec![t.title.clone(), action.hint().into()];
             match action {
+                TaskAction::Context => {
+                    if let Some(agent) = app.b.agent() {
+                        let (used, limit) = token_reading(app);
+                        info.insert(1, format!("{}    {} / {} tokens", agent.name, compact(used), compact(limit)));
+                    }
+                    info.push("Enter   View context".into());
+                }
                 TaskAction::Color => info.insert(1, format!("Color   {}", COLORS[t.color % COLORS.len()])),
                 TaskAction::ModelOverride => {
                     let current = match t.effective_override(&app.cfg) {
@@ -1455,6 +1617,92 @@ fn appearance(f: &mut Frame, a: Rect, app: &App) {
         );
     }
 }
+fn actions(f: &mut Frame, a: Rect, app: &App) {
+    let (nav, right) = pane_areas(f, a, "Actions");
+    let items: Vec<_> = app
+        .actions()
+        .map(|action| match (action, app.b.agent()) {
+            (
+                BoardAction::Task(TaskAction::Context) | BoardAction::Subtask(SubAction::Context),
+                Some(agent),
+            ) => {
+                format!("Context  {}", agent.name)
+            }
+            _ => action.label().to_owned(),
+        })
+        .collect();
+    let project_len = app
+        .actions()
+        .take_while(|a| !matches!(a, BoardAction::Task(_) | BoardAction::Subtask(_)))
+        .count();
+    let (project, rest) = items.split_at(project_len);
+    let (task, sub) = rest.split_at(
+        app.actions()
+            .filter(|a| matches!(a, BoardAction::Task(_)))
+            .count(),
+    );
+    let sections = [
+        ("Project", project, None),
+        ("Task", task, app.b.task().map(|t| t.title.as_str())),
+        ("Sub-task", sub, app.b.agent().map(|a| a.name.as_str())),
+    ];
+    let count = sections
+        .iter()
+        .filter(|(_, opts, _)| !opts.is_empty())
+        .count();
+    let mut room = usize::from(nav.height).saturating_sub(count);
+    let gap = usize::from(room >= items.len() + count.saturating_sub(1));
+    room = room.saturating_sub(gap * count.saturating_sub(1));
+    let mut sizes = [0usize; 3];
+    while room > 0 {
+        let mut more = false;
+        for (i, (_, opts, _)) in sections.iter().enumerate() {
+            if sizes[i] < opts.len() && room > 0 {
+                sizes[i] += 1;
+                room -= 1;
+                more = true;
+            }
+        }
+        if !more {
+            break;
+        }
+    }
+    let mut y = 0;
+    let mut offset = 0;
+    for ((heading, options, name), n) in sections.into_iter().zip(sizes) {
+        if options.is_empty() {
+            continue;
+        }
+        let mut spans = vec![fg(format!(" {heading}"), BLUE).bold()];
+        if let Some(name) = name {
+            spans.push(
+                fg(
+                    format!(
+                        "  {}",
+                        clip(
+                            name,
+                            nav.width.saturating_sub(heading.len() as u16 + 4) as usize
+                        )
+                    ),
+                    INK,
+                )
+                .bold(),
+            );
+        }
+        line(f, row(nav, y), spans, BAR);
+        list_section(
+            f,
+            rect(nav, 0, y + 1, nav.width, n as u16),
+            options,
+            offset,
+            app.menu,
+        );
+        offset += options.len();
+        y += 1 + (n + gap) as u16;
+    }
+    pane_details(f, right, &title(app));
+}
+
 fn settings(f: &mut Frame, a: Rect, app: &App) {
     let (heading, items) = match app.screen {
         Screen::Menu => ("Menu", names(&MENU)),
@@ -1462,21 +1710,33 @@ fn settings(f: &mut Frame, a: Rect, app: &App) {
             return appearance(f, a, app);
         }
         Screen::Settings => ("Settings", names(app.settings_items())),
+        Screen::Checks => {
+            let cfg = &app.cfg.checks;
+            let mut rows = crate::checks::ALL
+                .iter()
+                .enumerate()
+                .map(|(i, check)| {
+                    format!(
+                        "[{}] {}",
+                        if cfg.tool(i).enabled { "x" } else { " " },
+                        check.name()
+                    )
+                })
+                .collect::<Vec<_>>();
+            rows.extend(app.verification_rows());
+            rows.push(format!(
+                "[{}] Trust workspace",
+                if cfg.trusted_roots.contains(&app.ws.root) {
+                    "x"
+                } else {
+                    " "
+                }
+            ));
+            return pane(f, a, "Static checks", &rows, app.menu, &app.check_detail());
+        }
         Screen::Spaces => ("Workspaces", names(&SPACES.map(|(label, _)| label))),
         Screen::Connections => return connections::draw(f, a, app),
-        Screen::Actions => {
-            let mut items: Vec<_> = app
-                .actions()
-                .map(|action| action.label().to_owned())
-                .collect();
-            let mut sel = app.menu;
-            let split = items.len() - app.task_actions().len();
-            if split < items.len() && items.len() + 3 <= usize::from(a.height) {
-                items.insert(split, String::new());
-                sel += usize::from(sel >= split);
-            }
-            return pane(f, a, "Actions", &items, sel, &title(app));
-        }
+        Screen::Actions => return actions(f, a, app),
         _ => return,
     };
     pane(f, a, heading, &items, app.menu, &title(app))
@@ -1564,7 +1824,6 @@ fn picker_rows(f: &mut Frame, rows: Rect, app: &App) {
 }
 
 fn models(f: &mut Frame, a: Rect, app: &App) {
-    let w = (a.width as usize).saturating_sub(38).clamp(10, 32);
     if app.screen == Screen::Picker {
         let title = match app.model_target {
             ModelTarget::Task => "Model override · This task",
@@ -1583,38 +1842,49 @@ fn models(f: &mut Frame, a: Rect, app: &App) {
         BLUE,
         SELECT,
     );
+    let width = usize::from(a.width);
+    let wide = width >= 92;
+    let w = width
+        .saturating_sub(if wide { 74 } else { 36 })
+        .clamp(8, 32);
     label(
         f,
         row(a, 2),
-        format!("    {:18}  {:w$}  Effort", "Applies to", "Model"),
+        format!(
+            "    {:18}  {:w$}  {:12}{}",
+            "Applies to",
+            "Model",
+            "Effort",
+            if wide { "Handles" } else { "" }
+        ),
         DIM,
         BG,
     );
-    let count = ROLES.len() + 1;
-    let first = window(count, app.menu, a.height.saturating_sub(3));
-    for i in first..count {
+    let count = MODEL_ROLES.len() + 1;
+    let visible = usize::from(a.height.saturating_sub(4)).clamp(1, count);
+    let first = window(count, app.menu, visible as u16);
+    let global = app
+        .cfg
+        .agent_override
+        .as_ref()
+        .filter(|m| m.provider < app.cfg.providers.len());
+    for i in first..(first + visible).min(count) {
         let active = i == app.menu;
-        let mut name = if i == 0 {
-            "Agent Override".to_string()
-        } else {
-            ROLES[i - 1].to_string()
-        };
-        let global = app
-            .cfg
-            .agent_override
-            .as_ref()
-            .filter(|m| m.provider < app.cfg.providers.len());
+        let role = i.checked_sub(1).map(|index| &MODEL_ROLES[index]);
+        let mut name = role.map_or("Agent Override", |r| ROLES[r.slot]).to_owned();
         let m = if active {
             &app.target
-        } else if i == 0 {
-            global.unwrap_or(&app.cfg.routes[0])
+        } else if let Some(r) = role {
+            &app.cfg.routes[r.slot]
         } else {
-            &app.cfg.routes[i - 1]
+            global.unwrap_or(&app.cfg.routes[0])
         };
         let no_model = i == 0 && global.is_none();
         let provider = &app.cfg.providers[m.provider];
         let m = provider.resolve(m);
-        if i != 0 && i != 4 && !provider.harness_allows(&m.name) {
+        if role.is_some_and(|r| r.slot != Specialty::Reviewer as usize)
+            && !provider.harness_allows(&m.name)
+        {
             name += " (off)"
         }
         let model = if no_model {
@@ -1629,6 +1899,11 @@ fn models(f: &mut Frame, a: Rect, app: &App) {
             m.name.clone()
         };
         let effort = if no_model { "" } else { m.effort_name() };
+        let work = match role {
+            Some(r) if wide => r.work,
+            None if !no_model => "All tasks and PrePR",
+            _ => "",
+        };
         line(
             f,
             row(a, (3 + i - first) as u16),
@@ -1636,44 +1911,44 @@ fn models(f: &mut Frame, a: Rect, app: &App) {
                 fg(if active { "  > " } else { "    " }, BLUE),
                 fg(format!("{name:18}  "), INK),
                 fg(format!("{:w$}  ", clip(&model, w)), GREY),
-                fg(effort, if active { GOLD } else { MINT }),
-                fg(
-                    if i == 0 && !no_model {
-                        "    All tasks"
-                    } else {
-                        ""
-                    },
-                    BLUE,
-                ),
+                fg(format!("{effort:12}"), if active { GOLD } else { MINT }),
+                fg(work.to_owned(), if active { BLUE } else { DIM }),
             ],
             if active { SELECT } else { BG },
         );
     }
-    if app.menu == 0 || app.cfg.agent_override.is_some() {
-        label(
-            f,
-            row(a, 11),
-            "    Agent Override applies to all tasks and PrePR. Task overrides take priority.",
-            BLUE,
-            BG,
-        );
-        label(
-            f,
-            row(a, 12),
-            "    An override disables specialist delegation and automatic fallback.",
-            DIM,
-            BG,
-        );
+    let mut y = 3 + visible as u16;
+    if a.height > y + 2 {
+        y += 1;
     }
-    if app.menu == 0 && app.cfg.agent_override.is_none() {
-        return;
+    let mut hint = |s: &str, color| {
+        label(f, row(a, y), format!("    {s}"), color, BG);
+        y += 1;
+    };
+    if app.menu == 0 {
+        hint(
+            "One model for all tasks and PrePR. Task overrides take priority.",
+            BLUE,
+        );
+        hint("Overrides disable delegation and automatic fallback.", DIM);
+        if global.is_none() {
+            return;
+        }
+    } else {
+        if !wide {
+            hint(MODEL_ROLES[app.menu - 1].work, BLUE);
+        }
+        if global.is_some() {
+            hint(
+                "Agent Override is active. Role settings are saved for later.",
+                GOLD,
+            );
+        }
     }
     let p = &app.cfg.providers[app.target.provider];
-    label(
-        f,
-        row(a, 14),
-        format!(
-            "    {}     {}",
+    hint(
+        &format!(
+            "{}     {}",
             p.name,
             if p.url.is_empty() {
                 "CLI subscription"
@@ -1682,8 +1957,15 @@ fn models(f: &mut Frame, a: Rect, app: &App) {
             }
         ),
         BLUE,
-        BG,
     );
+    if matches!(app.model_target,ModelTarget::Route(i) if i==Specialty::Reviewer as usize)
+        && !p.harness_allows(&p.resolve(&app.target).name)
+    {
+        hint(
+            "PrePR uses this model. Automatic review needs an enabled model.",
+            GOLD,
+        );
+    }
 }
 fn setup_view(f: &mut Frame, area: Rect, app: &App) -> String {
     let Some(setup) = app.setup.as_ref() else {
@@ -1904,13 +2186,29 @@ fn more(f: &mut Frame, a: Rect, app: &App, links: &mut Surface) {
                 f,
                 row(a, 0),
                 if app.screen == Screen::Plan {
-                    "  PLAN.md     e   Edit"
+                    "  spec.md     e   Edit"
                 } else {
                     "  Git    Task worktrees"
                 },
                 BLUE,
                 SELECT,
             );
+            if app.screen == Screen::Plan
+                && let Some(next) = app
+                    .b
+                    .task()
+                    .filter(|t| t.acceptance_active)
+                    .and_then(|t| t.acceptance.as_ref())
+                    .and_then(|l| l.handoff())
+            {
+                label(
+                    f,
+                    row(a, 1),
+                    clip(&format!("  V Assess   {next}"), a.width as usize),
+                    GOLD,
+                    BG,
+                );
+            }
             let plan = (app.screen == Screen::Plan).then(|| emphasis(&app.doc, a.width as usize));
             let doc = plan.as_ref().map_or(app.doc.as_str(), |p| p.text.as_ref());
             for (i, (offset, s)) in doc
@@ -2265,19 +2563,20 @@ fn request_dialog(
     links: &mut Surface,
 ) {
     let request = &q.request;
-    let mut header = if request.approval {
-        "Approval requested"
+    let mut header = if let Decision::SignIn(key) = &q.kind {
+        format!("{}   Sign in required", safe(app.signin_name(key)))
+    } else if request.approval {
+        "Approval requested".into()
     } else {
-        "Needs input"
-    }
-    .to_owned();
+        "Needs input".into()
+    };
     if app.questions.len() > 1 {
         header.push_str(&format!("    1 of {}", app.questions.len()));
     }
     let width = 78.min(a.width - 2);
     let inner = width - 4;
     let mut lines = vec![Line::default()];
-    if let Decision::Worker(id) | Decision::Reply(id) = &q.kind
+    if let Decision::Worker(id) | Decision::Reply(id) | Decision::RecoveredProposal(id) = &q.kind
         && let Some((pi, ti, ai)) = app.b.locate(id)
     {
         let task = &app.b.projects[pi].tasks[ti];
@@ -2317,7 +2616,14 @@ fn request_dialog(
         lines.push(if i == 0 { line.bold() } else { line });
     }
     lines.push(Line::default());
-    if edit.is_none() {
+    if matches!(q.kind, Decision::SignIn(_)) {
+        lines.push(Line::from(vec![
+            fg("[Enter] ", MINT).bold(),
+            fg("Sign in    ", INK),
+            fg("[Esc] ", DIM).bold(),
+            fg("Later", INK),
+        ]));
+    } else if edit.is_none() {
         if request.options.is_empty() {
             lines.push(Line::from(vec![
                 fg("[Enter] ", MINT).bold(),
@@ -2378,7 +2684,8 @@ fn request_dialog(
     f.render_widget(content.scroll((start, 0)), rect(area, 0, 0, inner, visible));
     if let Some(input) = edit {
         let body = rect(area, 0, visible, inner, reserve);
-        editor(f, rect(body, 0, 0, inner, reserve - 2), input, BG, links);
+        let field = command_panel(f, rect(body, 0, 0, inner, reserve - 2), app, false);
+        editor(f, field, input, BG, links);
         label(
             f,
             row(body, reserve - 2),
@@ -2451,7 +2758,7 @@ fn dialog(f: &mut Frame, a: Rect, app: &App, links: &mut Surface) {
                 } else if app.cfg.agent_override.is_some() {
                     "Agent Override"
                 } else {
-                    "Auto · Lead"
+                    "Auto · Leader"
                 };
                 spans.push(fg(format!("     {source}"), DIM));
             }
@@ -2507,6 +2814,7 @@ fn dialog(f: &mut Frame, a: Rect, app: &App, links: &mut Surface) {
             body.width,
             body.height.saturating_sub(first + 2),
         );
+        let field = command_panel(f, field, app, false);
         editor(f, field, &form.input, BG, links);
         let voice_hint = format!("{}  Dictate    Esc  Discard test", app.cfg.keys["Dictate"]);
         label(
@@ -2615,12 +2923,15 @@ fn draw_content(f: &mut Frame, app: &App, links: &mut Surface) {
     }
     match app.screen {
         Screen::Home => home(f, body, app, links),
+        Screen::Context => context::draw(f, body, app, links),
         Screen::Review => review(f, body, app, links),
         Screen::Models | Screen::Picker => models(f, body, app),
         _ => more(f, body, app, links),
     }
     let mut hints = match app.screen {
         Screen::Connections => connections::hints(app, a.width),
+        Screen::Context if app.context_max.get() > 0 => "  Up / Down  Scroll    Esc  Back".into(),
+        Screen::Context => "  Esc  Back".into(),
         Screen::Setup => setup_view(f, rect(a, 0, 0, a.width, a.height - 1), app),
         Screen::Home if !app.cfg.setup_complete => "  Enter  Connect an agent    Esc  Menu".into(),
         Screen::Home => format!(
@@ -2633,14 +2944,24 @@ fn draw_content(f: &mut Frame, app: &App, links: &mut Surface) {
         ),
         Screen::Review => {
             let k = &app.cfg.review_keys;
+            let (tests, code) = match app.rev.as_ref().map(|r| r.filter) {
+                Some(FileFilter::Code) => ("All files", "Tests only"),
+                Some(FileFilter::Tests) => ("Code only", "All files"),
+                _ => ("Code only", "Tests only"),
+            };
             let action = match &app.rev {
                 Some(r) if !r.files_focus && r.at_cursor().is_some() => "Enter  Reply    ",
                 Some(r) if !r.files_focus => "Enter  Comment    ",
                 _ => "",
             };
             format!(
-                "  {action}{}  Submit    {}  Tests    1/2/3  View    {} {}  File    {}  Threads    PgUp/Dn  20 lines    ?  Keys    Esc  Back",
-                k["Submit"], k["Toggle tests"], k["Previous"], k["Next"], k["Threads"]
+                "  {action}{}  Submit    {}  {tests}    {}  {code}    1/2/3  View    {} {}  File    {}  Threads    PgUp/Dn  20 lines    ?  Keys    Esc  Back",
+                k["Submit"],
+                filter_key(&k["Toggle tests"]),
+                filter_key(&k["Toggle code"]),
+                k["Previous"],
+                k["Next"],
+                k["Threads"]
             )
         }
         Screen::Threads => {
@@ -2648,6 +2969,15 @@ fn draw_content(f: &mut Frame, app: &App, links: &mut Surface) {
                 .into()
         }
         Screen::Models => "  Enter  Choose model    Left / Right  Effort    Esc  Back".into(),
+        Screen::Checks if app.menu == app.trust_row() => {
+            "  Space  Toggle workspace trust    Esc  Back".into()
+        }
+        Screen::Checks if app.menu >= crate::checks::ALL.len() => {
+            "  Enter  Configure    Space  Toggle    Esc  Back".into()
+        }
+        Screen::Checks => {
+            "  Space  Toggle    Enter  Change tool    R  Reset check    Esc  Back".into()
+        }
         Screen::Settings if matches!(app.menu, COLOR_ROW | FONT_ROW) => {
             "  Left / Right  Change    1-6  Choose    Esc  Back".into()
         }
@@ -2663,7 +2993,11 @@ fn draw_content(f: &mut Frame, app: &App, links: &mut Surface) {
         let input = &form.input;
         hints = "  Alt+Enter  Send   Esc Cancel".into();
         if a.width >= 63 {
-            hints.push_str("   Enter New line");
+            if app.command_matches().is_some() {
+                hints = "  Tab/Enter Complete   Alt+Enter Send   Esc Hide".into();
+            } else {
+                hints.push_str("   Enter New line");
+            }
         }
         if a.width >= 86 && app.screen == Screen::Home {
             hints.push_str("   PgUp/PgDn History");

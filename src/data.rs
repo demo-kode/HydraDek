@@ -30,8 +30,11 @@ pub fn private(path: &Path) -> Result<()> {
 }
 pub fn save<T: Serialize + ?Sized>(p: &Path, v: &T) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(p.parent().context("Invalid file location")?)?;
-    serde_json::to_writer(&mut file, v)?;
-    file.flush()?;
+    {
+        let mut out = std::io::BufWriter::with_capacity(64 * 1024, &mut file);
+        serde_json::to_writer(&mut out, v)?;
+        out.flush()?;
+    }
     file.persist(p)?;
     Ok(())
 }
@@ -179,6 +182,9 @@ impl Provider {
     pub fn builtin_codex(&self) -> bool {
         !self.claude && self.url.is_empty() && matches!(self.cli.as_str(), "codex" | "codex.exe")
     }
+    pub fn builtin_claude(&self) -> bool {
+        self.claude && self.url.is_empty() && matches!(self.cli.as_str(), "claude" | "claude.exe")
+    }
     pub fn resolve(&self, selected: &Model) -> Model {
         let mut m = selected.clone();
         if m.name.is_empty() {
@@ -201,18 +207,124 @@ impl Provider {
         self.tools.clear();
     }
 }
-pub const ROLES: [&str; 6] = ["Lead", "Fix", "Plan", "Review", "Test", "Monitor"];
+pub const ROLES: [&str; 7] = [
+    "Leader", "Coder", "Planner", "Reviewer", "Tester", "Watcher", "Verifier",
+];
 pub const MAX_HELPERS: usize = 8;
+
+// Routes are persisted in the original ROLES order. The Models screen follows
+// the workflow instead. Never use a visible row as a settings index.
+pub(crate) struct ModelRole {
+    pub slot: usize,
+    pub work: &'static str,
+    pub approval: &'static str,
+}
+pub(crate) const MODEL_ROLES: [ModelRole; ROLES.len()] = [
+    ModelRole {
+        slot: 0,
+        work: "Research, spec.md, merge conflicts",
+        approval: "lead this task",
+    },
+    ModelRole {
+        slot: Specialty::Planner as usize,
+        work: "Optional planning support",
+        approval: "help plan the work",
+    },
+    ModelRole {
+        slot: Specialty::Coder as usize,
+        work: "Implement on a separate branch",
+        approval: "write production code",
+    },
+    ModelRole {
+        slot: Specialty::Tester as usize,
+        work: "Independent tests and regression",
+        approval: "write and run tests",
+    },
+    ModelRole {
+        slot: Specialty::Verifier as usize,
+        work: "Exercise the combined build",
+        approval: "verify the integrated behavior",
+    },
+    ModelRole {
+        slot: Specialty::Reviewer as usize,
+        work: "Code review, PrePR and PR drafts",
+        approval: "review the changes",
+    },
+    ModelRole {
+        slot: Specialty::Watcher as usize,
+        work: "Background monitoring",
+        approval: "monitor this task",
+    },
+];
+
+pub(crate) fn model_row(slot: usize) -> usize {
+    MODEL_ROLES
+        .iter()
+        .position(|r| r.slot == slot)
+        .expect("Known model route")
+        + 1
+}
+
+fn read_routes<'de, D: serde::Deserializer<'de>>(de: D) -> Result<[Model; ROLES.len()], D::Error> {
+    let mut routes = Vec::<Model>::deserialize(de)?;
+    // Prior boards have no Verifier. Inherit the user's Tester route once.
+    if routes.len() == 6 {
+        routes.push(routes[Specialty::Tester as usize].clone());
+    }
+    routes
+        .try_into()
+        .map_err(|_| serde::de::Error::custom("Invalid harness routes"))
+}
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Specialty {
-    Fix = 1,
-    Plan = 2,
-    Review = 3,
-    Test = 4,
-    Monitor = 5,
+    #[serde(
+        alias = "code-writer",
+        alias = "Fix",
+        alias = "CodeWriter",
+        alias = "Code-Writer"
+    )]
+    Coder = 1,
+    #[serde(alias = "Plan")]
+    Planner = 2,
+    #[serde(alias = "Review")]
+    Reviewer = 3,
+    #[serde(alias = "Test")]
+    Tester = 4,
+    #[serde(alias = "Monitor")]
+    Watcher = 5,
+    Verifier = 6,
 }
+
+impl Specialty {
+    pub(crate) fn label(self) -> &'static str {
+        ROLES[self as usize]
+    }
+
+    // Previous automatic sidebar names and assignment prefixes.
+    pub(crate) fn legacy_labels(self) -> &'static [&'static str] {
+        match self {
+            Self::Coder => &["code-writer", "Fix", "CodeWriter"],
+            Self::Planner => &["Plan"],
+            Self::Reviewer => &["Review"],
+            Self::Tester => &["Tests", "Test"],
+            Self::Watcher => &["Monitor"],
+            Self::Verifier => &[],
+        }
+    }
+
+    fn migrated_name(self, name: &str) -> Option<String> {
+        self.legacy_labels().iter().find_map(|prefix| {
+            let suffix = name.strip_prefix(prefix)?;
+            suffix
+                .bytes()
+                .all(|c| c.is_ascii_digit())
+                .then(|| format!("{}{suffix}", self.label()))
+        })
+    }
+}
+
 pub const KEYS: [(&str, &str); 16] = [
     ("Project", "o"),
     ("Edit project", "O"),
@@ -231,8 +343,9 @@ pub const KEYS: [(&str, &str); 16] = [
     ("Restore", "U"),
     ("Dictate", "F8"),
 ];
-pub const REVIEW_KEYS: [(&str, &str); 14] = [
+pub const REVIEW_KEYS: [(&str, &str); 15] = [
     ("Toggle tests", "t"),
+    ("Toggle code", "T"),
     ("Viewed", "v"),
     ("Comment", "c"),
     ("File note", "C"),
@@ -253,9 +366,11 @@ pub struct Settings {
     pub appearance: crate::appearance::Appearance,
     pub setup_complete: bool,
     pub providers: Vec<Provider>,
-    pub routes: [Model; 6],
+    #[serde(deserialize_with = "read_routes")]
+    pub routes: [Model; ROLES.len()],
     pub agent_override: Option<Model>,
     pub max_helpers: usize,
+    pub checks: crate::checks::Settings,
     pub keys: BTreeMap<String, String>,
     pub review_keys: BTreeMap<String, String>,
     #[serde(default)]
@@ -282,10 +397,11 @@ impl Settings {
             self.keys.insert("Dictate".into(), key);
         }
     }
-    // Automatic roles only. Review and explicit overrides are fixed choices.
+    // PrePR explicitly selects Reviewer. Automatic roles can fall back to
+    // enabled routes, without using a dedicated review provider as a backup.
     pub(crate) fn harness_candidates(&self, role: usize) -> Vec<Model> {
         let mut routes = vec![self.routes[role].clone()];
-        for i in [0, 1, 2, 4, 5] {
+        for i in (0..ROLES.len()).filter(|&slot| slot != Specialty::Reviewer as usize) {
             let other = &self.routes[i];
             if !routes.contains(other) {
                 routes.push(other.clone());
@@ -371,7 +487,8 @@ impl Default for Settings {
             ],
             routes: Default::default(),
             agent_override: None,
-            max_helpers: 3,
+            max_helpers: 5,
+            checks: Default::default(),
             review_keys_version: 1,
             review_keys: REVIEW_KEYS
                 .iter()
@@ -442,13 +559,33 @@ pub enum State {
 pub struct ContextUsage {
     pub used: Option<u64>,
     pub limit: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed: Option<ContextText>,
 }
+
+/// Text actually seen on the CLI connection. Keep counters only. These are
+/// byte sizes, not a tokenization of the provider's private context.
+#[derive(Clone, Copy, Default, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct ContextText {
+    pub prompts: u64,
+    pub tools: u64,
+    pub results: u64,
+    pub replies: u64,
+    pub attachments: u64,
+}
+
 impl ContextUsage {
     #[cfg(any(test, feature = "fixtures"))]
     pub fn fixture(used: u64) -> Self {
         Self {
             used: Some(used),
             limit: Some(128_000),
+            ..Default::default()
         }
     }
 }
@@ -468,8 +605,15 @@ pub struct Agent {
     pub specialty: Option<Specialty>,
     // User-created rows are never reclaimed by the automatic subtask pool.
     pub manual_subtask: bool,
+    // Completed automatic rows stay recoverable in History and can be reused.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub retired: bool,
     #[serde(skip)]
     pub streaming: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub transient_question: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deferred_assignment: Option<Box<serde_json::Value>>,
     #[serde(skip)]
     pub connection: String,
     pub context: ContextUsage,
@@ -483,15 +627,27 @@ pub struct Agent {
     pub seen_progress: BTreeMap<String, u64>,
 }
 impl Agent {
+    // Background monitors and system updates can arrive after a final question.
+    pub(crate) fn last_reply(&self) -> Option<&str> {
+        self.history
+            .iter()
+            .rev()
+            .take_while(|m| m.role != "you")
+            .find(|m| m.role == "agent")
+            .map(|m| m.text.as_str())
+    }
     pub fn is_subtask(&self) -> bool {
         self.manual_subtask || self.specialty.is_some()
     }
     pub(crate) fn automatic(&self) -> bool {
         self.specialty.is_some() && !self.manual_subtask
     }
+    pub(crate) fn retired(&self) -> bool {
+        self.retired && self.automatic() && !self.reviewer && self.status == State::Done
+    }
     pub fn route(&self) -> usize {
         if self.reviewer {
-            3
+            Specialty::Reviewer as usize
         } else {
             self.specialty.map_or(0, |r| r as usize)
         }
@@ -512,6 +668,19 @@ impl Agent {
             specialty: self.specialty,
             manual_subtask: self.manual_subtask,
             ..Default::default()
+        }
+    }
+    // Claude's short route name (e.g. opus) resolves to a concrete model on
+    // init. Keep a resumed session's reading until that actual model is known.
+    pub(crate) fn select_route(&mut self, model: Model, provider: &Provider) {
+        if provider.claude
+            && !self.thread.is_empty()
+            && self.model.provider == model.provider
+            && self.thread_provider == crate::secrets::key_id(provider)
+        {
+            self.model.effort = model.effort;
+        } else {
+            self.select_model(model);
         }
     }
     pub fn select_model(&mut self, model: Model) {
@@ -561,6 +730,9 @@ impl Agent {
 #[derive(Clone, Default, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Task {
+    /// None for older boards. Only a HydraDek approval can turn research off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub research_only: Option<bool>,
     pub color: usize,
     pub model_override: Option<Model>,
     pub uid: String,
@@ -573,10 +745,86 @@ pub struct Task {
     pub paused: bool,
     pub dirty: bool,
     pub snapshot: Option<i64>,
+    pub static_checks: Option<Box<crate::checks::Summary>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acceptance: Option<Box<crate::task_context::Ledger>>,
+    #[serde(skip)]
+    pub(crate) acceptance_active: bool,
+    #[serde(skip)]
+    pub(crate) resumed: bool,
+    #[serde(skip)]
+    pub(crate) check_epoch: u64,
     pub approved: Vec<String>,
     pub selected: usize,
 }
 impl Task {
+    pub fn research(&self) -> bool {
+        self.research_only.unwrap_or_else(|| {
+            Self::research_request(&self.title)
+                || self
+                    .lead_index()
+                    .and_then(|i| self.agents[i].history.iter().find(|m| m.role == "you"))
+                    .is_some_and(|m| Self::research_request(&m.text))
+        })
+    }
+    pub(crate) fn research_request(text: &str) -> bool {
+        let lower = text.trim().to_lowercase();
+        let s = lower
+            .trim_start_matches("please ")
+            .trim_start_matches("let's ");
+        matches!(
+            s.split(|c: char| !c.is_alphabetic()).next(),
+            Some(
+                "research"
+                    | "investigate"
+                    | "investigation"
+                    | "brainstorm"
+                    | "explore"
+                    | "recherche"
+                    | "rechercher"
+            )
+        ) || [
+            "research only",
+            "research-only",
+            "investigation only",
+            "no implementation",
+            "do not implement",
+            "don't implement",
+            "research here",
+            "doing research",
+            "just research",
+            "only researching",
+            "discuss only",
+            "can we research",
+            "let's research",
+        ]
+        .iter()
+        .any(|q| s.contains(q))
+    }
+    pub(crate) fn stop_request(text: &str) -> bool {
+        let lower = text.trim().to_lowercase();
+        let s = lower.trim_start_matches("please ");
+        s == "stop"
+            || s.starts_with("stop,")
+            || s.starts_with("stop!")
+            || s.starts_with("stop.")
+            || s.strip_prefix("stop ").is_some_and(|tail| {
+                [
+                    "i ",
+                    "we ",
+                    "implement",
+                    "coding",
+                    "now",
+                    "everything",
+                    "working",
+                    "the implementation",
+                    "all agents",
+                    "the agents",
+                ]
+                .iter()
+                .any(|v| tail.starts_with(v))
+            })
+    }
     // A deleted or restored agent can change which row leads the task.
     pub(crate) fn group_helpers(&mut self) {
         if !self.agents.iter().any(Agent::is_subtask) {
@@ -716,13 +964,22 @@ impl Board {
     pub fn visible(&self, t: &Task) -> bool {
         self.show_history || !t.finished()
     }
+    pub(crate) fn visible_agent(&self, agent: &Agent) -> bool {
+        self.show_history || !agent.retired() || self.agent().is_some_and(|a| a.id == agent.id)
+    }
     pub fn rows(&self) -> Vec<(usize, usize)> {
         self.current()
             .into_iter()
             .flat_map(|p| &p.tasks)
             .enumerate()
             .filter(|(_, t)| self.visible(t))
-            .flat_map(|(i, t)| (0..t.agents.len()).map(move |a| (i, a)))
+            .flat_map(|(i, t)| {
+                t.agents
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| self.visible_agent(a))
+                    .map(move |(a, _)| (i, a))
+            })
             .collect()
     }
     pub fn select(&mut self, delta: isize) {
@@ -762,6 +1019,26 @@ impl Board {
                 if t.finished() {
                     t.finish(t.cancelled);
                 }
+                // Migrate generated names only. Keep custom names, threads and transcripts.
+                for i in 0..t.agents.len() {
+                    let agent = &t.agents[i];
+                    let Some(role) = agent.specialty.filter(|_| agent.automatic()) else {
+                        continue;
+                    };
+                    let Some(mut label) = role.migrated_name(&agent.name) else {
+                        continue;
+                    };
+                    let mut number = 2;
+                    while t
+                        .agents
+                        .iter()
+                        .any(|other| other.name.eq_ignore_ascii_case(&label))
+                    {
+                        label = format!("{}{number}", role.label());
+                        number += 1;
+                    }
+                    t.agents[i].name = label;
+                }
                 let mut has_lead = false;
                 for a in &mut t.agents {
                     // Legacy boards stored additional user-created agents as peers.
@@ -782,6 +1059,15 @@ impl Board {
                             }
                         }
                     }
+                    if a.status == State::Waiting
+                        && (a.transient_question
+                            || a.last_reply().is_none_or(|s| s.trim().is_empty()))
+                    {
+                        a.status = State::Interrupted;
+                        a.post("system","The previous CLI question expired. Resume to request it again. No approval was replayed.");
+                        t.context_dirty = true;
+                    }
+                    a.transient_question = false;
                     if a.status == State::Running {
                         t.context_dirty = true;
                         a.status = State::Interrupted;
@@ -1012,10 +1298,16 @@ impl Workspace {
                 })
             })
             .collect();
-        save(
-            &dir.join("workspace.json"),
-            &serde_json::json!({"tab":board.tab,"projects":projects}),
-        )
+        let path = dir.join("workspace.json");
+        let layout = serde_json::json!({"tab":board.tab,"projects":projects});
+        let encoded = serde_json::to_vec(&layout)?;
+        if fs::metadata(&path).is_ok_and(|m| m.len() == encoded.len() as u64)
+            && !crate::vcs::linked(&path)
+            && fs::read(&path).is_ok_and(|old| old == encoded)
+        {
+            return Ok(());
+        }
+        save(&path, &layout)
     }
     pub fn db(&self) -> PathBuf {
         self.dir.join("reviews.sqlite")
@@ -1088,6 +1380,16 @@ impl Workspace {
                 .retain(|name, _| REVIEW_KEYS.iter().any(|(action, _)| action == name));
             for (name, key) in KEYS {
                 cfg.keys.entry(name.to_string()).or_insert(key.into());
+            }
+            // Older users may already have bound Shift+T to another action.
+            if !cfg.review_keys.contains_key("Toggle code")
+                && cfg.review_keys.values().any(|key| key == "T")
+                && let Some(key) = ('a'..='z').map(|c| c.to_string()).find(|k| {
+                    !cfg.review_keys.values().any(|v| v == k)
+                        && !REVIEW_KEYS.iter().any(|(_, default)| default == k)
+                })
+            {
+                cfg.review_keys.insert("Toggle code".into(), key);
             }
             for (name, key) in REVIEW_KEYS {
                 cfg.review_keys

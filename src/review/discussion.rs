@@ -43,6 +43,7 @@ struct Response {
 }
 
 pub(crate) struct Batch {
+    pub(crate) secrets: Vec<String>,
     path: PathBuf,
     uid: String,
     sid: i64,
@@ -117,6 +118,7 @@ impl Review {
             .collect::<Vec<_>>()
             .join("\n\n");
         Some(Batch {
+            secrets: vec![],
             path: self.source.clone(),
             uid: self.uid.clone(),
             sid: self.sid,
@@ -376,7 +378,7 @@ impl Batch {
             checked.push((r, head));
         }
         ensure!(!verified.is_empty(), "No matching local fix commit");
-        let files = capture::snapshot(&repos, true)?;
+        let files = capture::filtered(&repos, true, &self.secrets)?;
         for (r, head) in checked {
             ensure!(
                 vcs::git(&r.path, &["rev-parse", "HEAD"])? == head,

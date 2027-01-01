@@ -104,6 +104,8 @@ fn transient(error: &Value) -> bool {
 
 #[derive(Default)]
 pub(super) struct Recovery {
+    pub(super) check_in: bool,
+    pub command: Option<Invocation>,
     pub queued: VecDeque<Message>,
     pub pending: BTreeSet<u64>,
     pub submitted: bool,
@@ -111,6 +113,7 @@ pub(super) struct Recovery {
     pub unsafe_to_retry: bool,
     pub partial: String,
     tools: BTreeSet<String>,
+    did_work: bool,
     last_activity: Option<Instant>,
     retry_since: Option<Instant>,
     terminal: bool,
@@ -118,6 +121,13 @@ pub(super) struct Recovery {
 }
 
 impl Recovery {
+    pub(super) fn check_in() -> Self {
+        Self {
+            check_in: true,
+            last_activity: Some(Instant::now()),
+            ..Self::default()
+        }
+    }
     pub fn reconnecting(&self) -> bool {
         self.retry_since.is_some()
     }
@@ -160,6 +170,7 @@ impl Recovery {
                         for part in items {
                             match text(&part["type"]) {
                                 "tool_use" => {
+                                    self.did_work = true;
                                     self.tools.insert(text(&part["id"]).into());
                                 }
                                 "tool_result" => {
@@ -185,6 +196,7 @@ impl Recovery {
                             | "webSearch"
                     ) =>
                 {
+                    self.did_work = true;
                     self.tools.insert(text(&item["id"]).into());
                 }
                 "item/completed" => {
@@ -204,6 +216,13 @@ impl Recovery {
         let quiet = now
             .duration_since(self.last_activity.unwrap_or(now))
             .as_secs();
+        if !self.tools.is_empty() && quiet >= 600 {
+            ensure!(
+                quiet < 7200,
+                "Tool silent for two hours. Check the process and worktree before resuming. No automatic retry."
+            );
+            return Ok(format!("Tool silent {}m", quiet / 60));
+        }
         if let Some(since) = self.retry_since {
             if self.tools.is_empty()
                 && now.duration_since(since).as_secs() >= if self.terminal { 5 } else { 180 }
@@ -228,6 +247,38 @@ impl Recovery {
     pub fn tick(&mut self, run: &Run) -> Result<()> {
         self.label(run, self.status(Instant::now())?);
         Ok(())
+    }
+
+    fn sign_in(&mut self, run: &Run, p: &Provider) -> Result<()> {
+        let (reply, rx) = mpsc::channel();
+        self.label(run, "Sign in".into());
+        run.emit(Update::Stream(String::new()));
+        let can_defer = run.delegated
+            && run
+                .agent
+                .specialty
+                .is_some_and(|role| role != Specialty::Watcher)
+            && !self.did_work
+            && self.queued.is_empty();
+        run.emit(Update::SignIn(secrets::key_id(p), reply, can_defer));
+        loop {
+            while let Ok(control) = run.input.try_recv() {
+                match control {
+                    Control::Stop => bail!(Stopped("Stopped")),
+                    Control::Steer(note) => self.queued.push_back(note),
+                    Control::Answer(..) => {}
+                }
+            }
+            match rx.recv_timeout(Duration::from_millis(75)) {
+                Ok(true) => {
+                    self.label(run, "Retrying".into());
+                    return Ok(());
+                }
+                Ok(false) => bail!(signin::Deferred(secrets::key_id(p), p.name.clone())),
+                Err(mpsc::RecvTimeoutError::Disconnected) => bail!(Stopped("Sign-in cancelled")),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
     }
 
     fn wait(&mut self, run: &Run, seconds: u64) -> Result<()> {
@@ -258,25 +309,85 @@ impl Run {
         prompt: &str,
         images: &[ImageLink],
     ) -> Result<String> {
-        let mut recovery = Recovery::default();
+        self.command_turn(m, p, catalog, prompt, images, None)
+    }
+    pub(super) fn command_turn(
+        &mut self,
+        m: &Model,
+        p: &Provider,
+        catalog: &Path,
+        prompt: &str,
+        images: &[ImageLink],
+        command: Option<Invocation>,
+    ) -> Result<String> {
+        let mut recovery = Recovery {
+            command,
+            ..Recovery::default()
+        };
         let mut resume = false;
+        let mut revised: Option<Message> = None;
         let mut delays = BACKOFF.iter();
+        let mut signed_in = false;
         loop {
             recovery.last_activity = Some(Instant::now());
             let result = if resume {
                 self.attempt(m, p, catalog, CONTINUE, &[], &mut recovery)
+            } else if let Some(note) = &revised {
+                self.attempt(m, p, catalog, &note.text, &note.images, &mut recovery)
             } else {
                 self.attempt(m, p, catalog, prompt, images, &mut recovery)
             };
             let Err(error) = result else {
-                if !recovery.pending.is_empty() || !recovery.queued.is_empty() {
-                    self.say(
-                        "system",
-                        "Turn ended before steering was confirmed. Check your last message.",
-                    );
-                }
+                ensure!(
+                    recovery.pending.is_empty() && recovery.queued.is_empty(),
+                    "Turn ended before steering was confirmed. Check your last message before resending."
+                );
                 return result;
             };
+            if error.is::<Reconsider>() {
+                // The blocked CLI has been dropped without answering its RPC.
+                // Resume the same thread with the draft, never replay the
+                // command or reuse the old approval against a changed tree.
+                let Reconsider(note) = error.downcast::<Reconsider>()?;
+                revised = Some(note);
+                resume = false;
+                self.emit(Update::Stream(String::new()));
+                recovery = Recovery {
+                    queued: recovery.queued,
+                    ..Recovery::default()
+                };
+                continue;
+            }
+            if error.is::<signin::Expired>() {
+                ensure!(
+                    !signed_in,
+                    "{} still rejected the sign-in. Check the account in Subscriptions. No more automatic retries.",
+                    p.name
+                );
+                ensure!(
+                    recovery.pending.is_empty()
+                        && !recovery.unsafe_to_retry
+                        && recovery.tools.is_empty()
+                        && !(recovery.command.is_some() && recovery.submitted)
+                        && (!recovery.did_work
+                            || recovery.accepted && !self.agent.thread.is_empty()),
+                    "{} sign-in expired. Check the last action before resuming. No automatic retry.",
+                    p.name
+                );
+                recovery.sign_in(self, p)?;
+                signed_in = true;
+                // Re-enter on the identical model, conversation and grant set.
+                // Never repeat an operation that already ran before expiry.
+                resume |= recovery.did_work;
+                recovery = Recovery {
+                    command: recovery.command,
+                    queued: recovery.queued,
+                    label: recovery.label,
+                    partial: recovery.partial,
+                    ..Recovery::default()
+                };
+                continue;
+            }
             if !error.is::<NetworkFailure>() {
                 if !error.is::<Stopped>()
                     && (!recovery.queued.is_empty() || !recovery.pending.is_empty())
@@ -297,6 +408,7 @@ impl Run {
                 self.blocker(&recovery.partial, &detail)
             };
             if !recovery.pending.is_empty()
+                || recovery.command.is_some() && recovery.submitted
                 || recovery.unsafe_to_retry
                 || !recovery.tools.is_empty()
                 || (recovery.submitted && (!recovery.accepted || self.agent.thread.is_empty()))
@@ -314,6 +426,8 @@ impl Run {
             resume |= recovery.accepted;
             recovery.wait(self, delay)?;
             recovery = Recovery {
+                did_work: resume,
+                command: recovery.command,
                 partial: recovery.partial,
                 queued: recovery.queued,
                 label: recovery.label,
@@ -367,7 +481,8 @@ mod tests {
         assert_eq!(r.status(after(60)).unwrap(), "Quiet 1m");
         assert!(r.status(after(600)).is_err());
         r.tools.insert("build".into());
-        assert_eq!(r.status(after(3600)).unwrap(), "Tool 60m");
+        assert_eq!(r.status(after(3600)).unwrap(), "Tool silent 60m");
+        assert!(r.status(after(7200)).is_err());
         r.tools.clear();
         r.retry_since = Some(start);
         assert_eq!(r.status(after(179)).unwrap(), "Reconnecting");

@@ -165,9 +165,9 @@ pub fn login_command(cli: &str, claude: bool, home: &Path) -> Command {
     cmd
 }
 
-// None means an interactive login is required. Never capture the CLI's
+// Never capture the CLI's
 // account details or run a sample task to test the subscription.
-pub fn check(home: &Path, mut p: Provider) -> Result<Option<Provider>> {
+pub(crate) fn signed_in(home: &Path, p: &Provider) -> Result<bool> {
     let args = if p.claude {
         ["auth", "status"]
     } else {
@@ -194,12 +194,19 @@ pub fn check(home: &Path, mut p: Provider) -> Result<Option<Provider>> {
         thread::sleep(Duration::from_millis(40));
     };
     if status.code() == Some(1) {
-        return Ok(None);
+        return Ok(false);
     }
     ensure!(
         status.success(),
         "Login check failed. Check the CLI version or path."
     );
+    Ok(true)
+}
+
+pub fn check(home: &Path, mut p: Provider) -> Result<Option<Provider>> {
+    if !signed_in(home, &p)? {
+        return Ok(None);
+    }
     p = engine::catalog(home, &p)?;
     if p.preferred_model.is_empty() || p.tools.get(&p.preferred_model) == Some(&false) {
         p.preferred_model = p

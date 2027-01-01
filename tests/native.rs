@@ -194,6 +194,127 @@ fn tasks_and_steering() -> Result<()> {
     Ok(())
 }
 #[test]
+fn context_layout_handles_saved_sessions_tiny_windows_and_task_history() -> Result<()> {
+    let mut a = fixture()?;
+    let identity = hydradek::secrets::key_id(&a.cfg.providers[0]);
+    let agent = a.b.agent_mut().unwrap();
+    agent.name = "Tester".into();
+    agent.thread = "tester".into();
+    agent.thread_provider = identity;
+    agent.context = ContextUsage {
+        used: Some(85_000),
+        limit: Some(128_000),
+        cached: Some(52000),
+        output: Some(7000),
+        observed: Some(ContextText {
+            prompts: 52_042,
+            replies: 11932,
+            attachments: 2,
+            results: 15,
+            tools: 71204,
+        }),
+    };
+    ch(&mut a, 'v')?;
+    key(&mut a, K::End)?;
+    key(&mut a, K::Up)?;
+    key(&mut a, K::Up)?;
+    let menu = render(&a, 112, 24);
+    assert!(menu.contains("Task  Prevent duplicate charges"));
+    assert!(menu.contains("> Context  Tester"));
+    key(&mut a, K::Enter)?;
+    for (w, h) in [(52, 14), (80, 24), (112, 30)] {
+        let text = render(&a, w, h);
+        let grid_cells = text.chars().collect::<Vec<_>>();
+        let cells: usize = grid_cells
+            .chunks(w as usize)
+            .filter(|row| {
+                row.iter()
+                    .filter(|c| matches!(c, '=' | '#' | '+' | '.'))
+                    .count()
+                    >= 20
+            })
+            .take(5)
+            .count();
+        assert_eq!(cells, 5);
+        assert!(text.contains(" / Tester") && text.contains("[C] Compact"));
+        assert!(text.contains("85,000 / 128,000"));
+        if w > 52 {
+            assert!(text.contains("Cached input") && text.contains("43,000"));
+            assert!(text.contains("Attachments  2"));
+        }
+    }
+    a.b.task_mut().unwrap().finish(false);
+    let agent = a.b.agent_mut().unwrap();
+    agent.context = ContextUsage {
+        used: Some(1234),
+        ..Default::default()
+    };
+    a.cfg.providers[0].contexts.clear();
+    let text = render(&a, 112, 28);
+    assert!(text.contains("1,234 / --") && !text.contains("Free"));
+    assert!(text.contains("Saved text by author") && text.contains("Local history"));
+    assert!(text.contains("reopen this task") && !text.contains("[C] Compact"));
+    assert!(a.live.is_empty());
+    Ok(())
+}
+#[test]
+fn action_headings_stay_visible_and_the_cursor_skips_them() -> Result<()> {
+    fn nav(a: &App, width: u16, height: u16) -> Vec<String> {
+        let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+        term.draw(|frame| ui::draw(frame, a)).unwrap();
+        term.backend()
+            .buffer()
+            .content()
+            .chunks_exact(width as usize)
+            .map(|row| {
+                row[..20]
+                    .iter()
+                    .map(|c| c.symbol())
+                    .collect::<String>()
+                    .trim()
+                    .to_owned()
+            })
+            .collect()
+    }
+    let mut a = fixture()?;
+    ch(&mut a, 'v')?;
+    for (width, height) in [(100, 25), (52, 14)] {
+        for (key_code, expected) in [
+            (K::Home, "> New project"),
+            (K::Down, "> Edit project"),
+            (K::Down, "> Remove project"),
+            (K::Down, "> Pause"),
+            (K::Up, "> Remove project"),
+            (K::End, "> Task color"),
+        ] {
+            key(&mut a, key_code)?;
+            let rows = nav(&a, width, height);
+            let project = rows.iter().position(|s| s == "Project").unwrap();
+            let task = rows
+                .iter()
+                .position(|s| s.starts_with("Task  Prevent"))
+                .unwrap();
+            let selected = rows
+                .iter()
+                .position(|s| s == expected)
+                .unwrap_or_else(|| panic!("{rows:?}"));
+            assert!(project < task && project < selected);
+            assert_eq!(selected < task, expected.ends_with("project"));
+            assert_eq!(rows.iter().filter(|s| s.starts_with("> ")).count(), 1);
+        }
+    }
+    key(&mut a, K::Home)?;
+    key(&mut a, K::Enter)?;
+    a.insert("Empty team");
+    key(&mut a, K::Enter)?;
+    ch(&mut a, 'v')?;
+    let rows = nav(&a, 52, 14);
+    assert!(rows.iter().any(|s| s == "Project"));
+    assert!(!rows.iter().any(|s| s == "Task"));
+    Ok(())
+}
+
+#[test]
 fn project_actions_work_with_or_without_a_task() -> Result<()> {
     let mut a = fixture()?;
     let initial = a.b.current().unwrap().clone();
@@ -339,6 +460,7 @@ fn token_meter_uses_selected_context_and_fits_at_minimum_width() -> Result<()> {
     agent.context = ContextUsage {
         used: Some(60_000),
         limit: Some(80_000),
+        ..Default::default()
     };
     let name = agent.model.name.clone();
     a.cfg.providers[0].contexts.insert(name, 200_000);
@@ -382,6 +504,7 @@ fn weekly_meter_follows_provider_and_preserves_the_header() -> Result<()> {
     a.b.agent_mut().unwrap().context = ContextUsage {
         used: Some(99_800),
         limit: Some(99_900),
+        ..Default::default()
     };
     a.b.task_mut().unwrap().snapshot = Some(1);
     for v in [0, 15, 30, 45, 60, 75, 90, 100] {
@@ -427,7 +550,11 @@ fn project_tabs_have_a_blank_row_above_and_below() -> Result<()> {
     }
     ch(&mut a, 'm')?;
     key(&mut a, K::End)?;
-    assert!(render(&a, 52, 14).contains("> Monitor"));
+    assert!(render(&a, 52, 14).contains("> Watcher"));
+    key(&mut a, K::Up)?;
+    assert!(render(&a, 52, 14).contains("> Reviewer"));
+    key(&mut a, K::Up)?;
+    assert!(render(&a, 52, 14).contains("> Verifier"));
     Ok(())
 }
 #[test]
@@ -620,7 +747,8 @@ fn prepr_keeps_direct_controls_and_ignores_retired_aliases() -> Result<()> {
         assert!(a.rev.as_ref().unwrap().files_focus && a.form.is_none());
     }
     let view = render(&a, 120, 30);
-    assert!(view.contains("t  Tests") && !view.contains("Right  Code"));
+    assert!(view.contains("t  All files") && !view.contains("Right  Code"));
+    assert!(view.contains("Shift+T  Tests only"));
     key(&mut a, K::Right)?;
     ch(&mut a, 'f')?;
     assert!(!a.rev.as_ref().unwrap().files_focus);
@@ -690,6 +818,8 @@ fn legacy_bindings_keep_user_choices_and_release_obsolete_keys() -> Result<()> {
     cfg.keys.insert("Show complete".into(), "j".into());
     cfg.keys.insert("Task".into(), "y".into());
     cfg.review_keys.insert("Focus files".into(), "w".into());
+    cfg.review_keys.remove("Toggle code");
+    cfg.review_keys.insert("Threads".into(), "T".into());
     cfg.review_keys.insert("Viewed".into(), "z".into());
     save(&a.ws.home.join("settings.json"), &cfg)?;
     let loaded = a.ws.settings()?;
@@ -697,6 +827,8 @@ fn legacy_bindings_keep_user_choices_and_release_obsolete_keys() -> Result<()> {
     assert_eq!(loaded.keys["Task history"], "j");
     assert!(!loaded.keys.contains_key("Show complete"));
     assert!(!loaded.review_keys.contains_key("Focus files"));
+    assert_eq!(loaded.review_keys["Threads"], "T");
+    assert_ne!(loaded.review_keys["Toggle code"], "T");
     assert_eq!(loaded.keys["Task"], "y");
     assert_eq!(loaded.review_keys["Viewed"], "z");
     Ok(())
@@ -1379,7 +1511,7 @@ fn dialog_scrolling_and_provider_metadata() -> Result<()> {
     let agent = a.b.agent().unwrap().id.clone();
     a.questions.push_back(Choice {
         kind: Decision::Worker(agent.clone()),
-        request: Request::approval("Allow Codex to handle Lead for this task?".into()),
+        request: Request::approval("Allow Codex to handle Leader for this task?".into()),
     });
     let view = render(&a, 80, 24);
     for text in [
@@ -1709,6 +1841,66 @@ fn fixture_publish_closes_only_the_requested_fix_after_a_new_snapshot() -> Resul
     ch(&mut a, 'R')?;
     wait(&mut a, |a| a.background == 0);
     assert_eq!(a.rev.as_ref().unwrap().sid, sid);
+    Ok(())
+}
+#[test]
+fn prepr_filter_handles_missing_tests_and_common_test_paths() -> Result<()> {
+    for path in [
+        "fixtures/user.json",
+        "e2e/auth.ts",
+        "src/LoginTest.java",
+        "main.tftest.hcl",
+    ] {
+        assert!(hydradek::review::is_test(path), "{path}");
+    }
+    assert!(!hydradek::review::is_test("src/contest.js"));
+    let mut a = fixture()?;
+    let db = a.ws.db();
+    let sid = publish(&db, "code", &capture::sample()[..1])?;
+    a.rev = Some(Review::open(&db, "code", sid)?);
+    a.screen = Screen::Review;
+    ch(&mut a, 'T')?;
+    assert!(a.rev.as_ref().unwrap().file().is_none());
+    assert!(render(&a, 120, 30).contains("No test files. Press Shift+T to show code."));
+    ch(&mut a, 'T')?;
+    assert_eq!(a.rev.as_ref().unwrap().index(), Some(0));
+    Ok(())
+}
+#[test]
+fn prepr_tests_only_filters_the_diff_and_preserves_review_state() -> Result<()> {
+    let mut a = fixture()?;
+    ch(&mut a, 'r')?;
+    wait(&mut a, |a| a.screen == Screen::Review);
+    let r = a.rev.as_mut().unwrap();
+    r.comment(true, "Check the implementation")?;
+    a.key(KeyEvent::new(K::Char('t'), M::SHIFT))?;
+    let r = a.rev.as_ref().unwrap();
+    assert_eq!(r.visible, [1, 3]);
+    assert!(r.file().unwrap().test);
+    assert!(render(&a, 120, 30).contains("Files 2/5  Tests only"));
+    ch(&mut a, ']')?;
+    ch(&mut a, 'v')?;
+    ch(&mut a, 'R')?;
+    wait(&mut a, |a| a.background == 0);
+    let r = a.rev.as_ref().unwrap();
+    assert_eq!(r.visible, [1, 3]);
+    assert!(r.file().unwrap().viewed);
+    assert_eq!(r.index(), Some(3));
+    ch(&mut a, 'T')?;
+    assert_eq!(a.rev.as_ref().unwrap().visible.len(), 5);
+    assert_eq!(a.rev.as_ref().unwrap().index(), Some(3));
+    a.cfg.review_keys.insert("Toggle code".into(), "h".into());
+    ch(&mut a, 'T')?;
+    assert_eq!(a.rev.as_ref().unwrap().visible.len(), 5);
+    ch(&mut a, 'h')?;
+    assert!(render(&a, 120, 30).contains("h  All files"));
+    ch(&mut a, 't')?;
+    assert_eq!(a.rev.as_ref().unwrap().visible, [0, 2, 4]);
+    ch(&mut a, 'h')?;
+    let r = a.rev.as_mut().unwrap();
+    r.jump_to_thread(0)?;
+    assert_eq!(r.index(), Some(0));
+    assert_eq!(r.visible.len(), 5);
     Ok(())
 }
 #[test]
@@ -2320,7 +2512,7 @@ fn fixture_agent_continues_monitoring_during_prepr() -> Result<()> {
             .any(|m| m.text.contains("Reading 4"))
     );
     let monitor = &task.agents[1];
-    assert_eq!(monitor.specialty, Some(Specialty::Monitor));
+    assert_eq!(monitor.specialty, Some(Specialty::Watcher));
     let logs = monitor
         .history
         .iter()
@@ -2519,5 +2711,201 @@ fn fixture_capture_does_not_steal_a_draft() -> Result<()> {
     assert_eq!(a.screen, Screen::Home);
     assert_eq!(a.form.as_ref().unwrap().input.text, "unsubmitted");
     assert!(a.b.task().unwrap().snapshot.is_some());
+    Ok(())
+}
+
+fn start_push(
+    claude: bool,
+    staged: bool,
+) -> Result<(App, tempfile::TempDir, vcs::Repo, std::path::PathBuf)> {
+    // Local bare origin. No live credentials, network or user repository.
+    let tmp = tempfile::tempdir_in(std::env::current_dir()?)?;
+    let mut ws = Workspace::fixture()?;
+    ws.fixture = false;
+    ws.root = tmp.path().to_path_buf();
+    fs::create_dir(ws.root.join(".hydradek"))?;
+    let mut cfg = Settings::default();
+    let p = &mut cfg.providers[0];
+    p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
+    p.claude = claude;
+    *p = hydradek::engine::catalog(&ws.home, p)?;
+    let mut task = Task::new("Firmware", Model::default());
+    task.approved.push(hydradek::secrets::key_id(p));
+    let dir = ws.task_dir(&task.uid);
+    let r = test_repos(tmp.path(), &dir)?.remove(0);
+    let remote = tmp.path().join("empty.git");
+    vcs::git(tmp.path(), &["init", "--bare", "empty.git"])?;
+    let url = remote
+        .to_str()
+        .unwrap()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/");
+    for args in [
+        vec!["remote", "add", "origin", &url],
+        vec!["config", "user.name", "Test"],
+        vec!["config", "user.email", "test@example.invalid"],
+        vec!["config", "commit.gpgSign", "false"],
+        vec!["config", "core.hooksPath", "disabled"],
+    ] {
+        vcs::git(&r.path, &args)?;
+    }
+    for i in 0..27 {
+        fs::write(r.path.join(format!("item{i}")), "approved")?;
+    }
+    vcs::git(&r.path, &["add", "."])?;
+    if !staged {
+        vcs::git(&r.path, &["commit", "-m", "Already committed"])?;
+    }
+    let mut board = Board::default();
+    board.projects.push(Project {
+        name: "Test".into(),
+        tasks: vec![task],
+        ..Default::default()
+    });
+    save(&ws.settings_path(), &cfg)?;
+    ws.save_board(&board)?;
+    let mut app = App::new(ws)?;
+    key(&mut app, K::Enter)?;
+    app.insert("ship-staged");
+    send(&mut app)?;
+    Ok((app, tmp, r, remote))
+}
+
+fn push_dialog(
+    claude: bool,
+    staged: bool,
+) -> Result<(App, tempfile::TempDir, vcs::Repo, std::path::PathBuf)> {
+    let (mut app, tmp, r, remote) = start_push(claude, staged)?;
+    wait(&mut app, |a| a.live.is_empty() || !a.questions.is_empty());
+    let view = render(&app, 110, 32);
+    for expected in [
+        "Approval requested",
+        "Firmware",
+        "empty.git",
+        &r.branch,
+        "[Y] Yes",
+        "[N] No",
+        "[O] Other",
+    ] {
+        assert!(view.contains(expected), "Missing {expected}\n{view}");
+    }
+    assert_eq!(app.b.agent().unwrap().status, State::Waiting);
+    assert!(vcs::git(&remote, &["branch"])?.is_empty());
+    if staged {
+        assert!(view.contains("Commit 27 staged files and push?"), "{view}");
+        assert_eq!(vcs::git(&r.path, &["rev-parse", "HEAD"])?, r.base);
+    } else {
+        assert!(view.contains("Push commit"), "{view}");
+    }
+    Ok((app, tmp, r, remote))
+}
+
+#[test]
+fn draft_during_push_returns_to_same_agent_once_without_making_a_decision() -> Result<()> {
+    for claude in [false, true] {
+        let (mut app, _tmp, repo, remote) = start_push(claude, true)?;
+        key(&mut app, K::Enter)?;
+        app.insert("remove the old name");
+        wait(&mut app, |a| !a.questions.is_empty() || a.live.is_empty());
+        assert!(app.questions[0].request.approval);
+        assert!(!render(&app, 110, 32).contains("Approval requested"));
+        ch(&mut app, 'y')?;
+        key(&mut app, K::Backspace)?;
+        app.insert(" first");
+        send(&mut app)?;
+        assert!(app.questions.is_empty());
+        wait(&mut app, |a| a.live.is_empty() || !a.questions.is_empty());
+        let agent = app.b.agent().unwrap();
+        assert_eq!(agent.status, State::Done, "{:?}", agent.history);
+        assert_eq!(agent.history.last().unwrap().text, "Rechecking names.");
+        assert_eq!(
+            agent
+                .history
+                .iter()
+                .filter(|m| m.role == "you" && m.text == "remove the old name first")
+                .count(),
+            1
+        );
+        assert!(!agent.history.iter().any(|m| m.text.contains("Push denied")));
+        assert!(app.questions.is_empty());
+        assert_eq!(vcs::git(&repo.path, &["rev-parse", "HEAD"])?, repo.base);
+        assert!(vcs::git(&remote, &["branch"])?.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn agent_push_approval_commits_only_the_reviewed_index() -> Result<()> {
+    let (mut app, _tmp, r, remote) = push_dialog(false, true)?;
+    assert!(
+        app.questions[0]
+            .request
+            .prompt
+            .contains("Add the firmware package")
+    );
+    let tree = vcs::git(&r.path, &["write-tree"])?;
+    fs::write(r.path.join("item0"), "late unstaged edit")?;
+    fs::write(r.path.join("private.txt"), "untracked")?;
+    ch(&mut app, 'y')?;
+    wait(&mut app, |a| a.live.is_empty());
+    let agent = app.b.agent().unwrap();
+    assert_eq!(agent.status, State::Done, "{:?}", agent.history);
+    assert_eq!(
+        vcs::git(&remote, &["rev-parse", &format!("{}^{{tree}}", r.branch)])?,
+        tree
+    );
+    assert_eq!(
+        vcs::git(&remote, &["log", "-1", "--format=%s", &r.branch])?,
+        "Add the firmware package"
+    );
+    assert_eq!(
+        fs::read_to_string(r.path.join("item0"))?,
+        "late unstaged edit"
+    );
+    assert_eq!(fs::read_to_string(r.path.join("private.txt"))?, "untracked");
+    assert_eq!(vcs::git(&r.path, &["rev-parse", "HEAD^"])?, r.base);
+    Ok(())
+}
+
+#[test]
+fn agent_push_denial_and_changed_index_never_commit_or_push() -> Result<()> {
+    for choice in ['n', 'o', 'y'] {
+        let (mut app, _tmp, r, remote) = push_dialog(true, true)?;
+        if choice == 'y' {
+            fs::write(r.path.join("item0"), "changed after prompt")?;
+            vcs::git(&r.path, &["add", "item0"])?;
+        }
+        let tree = vcs::git(&r.path, &["write-tree"])?;
+        ch(&mut app, choice)?;
+        if choice == 'o' {
+            app.insert("Wait for review");
+            send(&mut app)?;
+        }
+        wait(&mut app, |a| a.live.is_empty());
+        let last = &app.b.agent().unwrap().history.last().unwrap().text;
+        assert!(
+            last.contains(if choice == 'y' {
+                "Request approval again"
+            } else {
+                "Push denied"
+            }),
+            "{last}"
+        );
+        assert_eq!(vcs::git(&r.path, &["rev-parse", "HEAD"])?, r.base);
+        assert_eq!(vcs::git(&r.path, &["write-tree"])?, tree);
+        assert!(vcs::git(&remote, &["branch"])?.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn agent_push_clean_commit_is_not_committed_twice() -> Result<()> {
+    let (mut app, _tmp, r, remote) = push_dialog(false, false)?;
+    let head = vcs::git(&r.path, &["rev-parse", "HEAD"])?;
+    ch(&mut app, 'y')?;
+    wait(&mut app, |a| a.live.is_empty());
+    let agent = app.b.agent().unwrap();
+    assert_eq!(agent.status, State::Done, "{:?}", agent.history);
+    assert_eq!(vcs::git(&remote, &["rev-parse", &r.branch])?, head);
     Ok(())
 }

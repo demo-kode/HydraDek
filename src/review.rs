@@ -106,6 +106,15 @@ pub struct FileMeta {
     pub comments: usize,
 }
 pub fn is_test(path: &str) -> bool {
+    // Match LoginTest.java without treating contest.js as a test.
+    let file = path.rsplit('/').next().unwrap_or_default();
+    if file
+        .rsplit_once('.')
+        .map_or(file, |p| p.0)
+        .ends_with("Test")
+    {
+        return true;
+    }
     let path = path.to_ascii_lowercase();
     let mut pieces = path.rsplit('/');
     let name = pieces.next().unwrap_or_default();
@@ -116,6 +125,9 @@ pub fn is_test(path: &str) -> bool {
                 | "tests"
                 | "__tests__"
                 | "testing"
+                | "fixture"
+                | "fixtures"
+                | "testdata"
                 | "spec"
                 | "specs"
                 | "e2e"
@@ -126,9 +138,12 @@ pub fn is_test(path: &str) -> bool {
         return true;
     }
     let stem = name.rsplit_once('.').map_or(name, |p| p.0);
-    stem.split(['.', '_', '-'])
-        .any(|s| matches!(s, "test" | "tests" | "spec" | "specs" | "e2e" | "conftest"))
-        || stem.ends_with("tests")
+    stem.split(['.', '_', '-']).any(|s| {
+        matches!(
+            s,
+            "test" | "tests" | "spec" | "specs" | "e2e" | "conftest" | "tftest"
+        )
+    }) || stem.ends_with("tests")
         || stem.ends_with("testcase")
         || stem.ends_with("spec")
 }
@@ -475,14 +490,30 @@ impl Doc {
         self.step(20 * dir)
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileFilter {
+    Code,
+    Tests,
+    All,
+}
+impl FileFilter {
+    fn includes(self, file: &FileMeta) -> bool {
+        match self {
+            Self::Code => !file.test,
+            Self::Tests => file.test,
+            Self::All => true,
+        }
+    }
+}
 pub struct Review {
     pub uid: String,
+    pub(crate) fingerprint: Vec<u8>,
     pub sid: i64,
     conn: Connection,
     pub files: Vec<FileMeta>,
     pub visible: Vec<usize>,
     pub pos: usize,
-    pub hide_tests: bool,
+    pub filter: FileFilter,
     pub mode: u8,
     pub files_focus: bool,
     pub doc: Doc,
@@ -519,12 +550,13 @@ impl Review {
         }
         let mut view = Self {
             uid: uid.into(),
+            fingerprint: conn.query_row("SELECT hash FROM revs WHERE id=?", [sid], |r| r.get(0))?,
             sid,
             conn,
             files,
             visible: vec![],
             pos: 0,
-            hide_tests: true,
+            filter: FileFilter::Code,
             mode: 0,
             files_focus: true,
             doc: Doc::default(),
@@ -532,7 +564,7 @@ impl Review {
             source: path.into(),
             highlights: HashMap::new(),
         };
-        view.filter(true)?;
+        view.set_filter(FileFilter::Code)?;
         view.reload_threads()?;
         Ok(view)
     }
@@ -542,14 +574,21 @@ impl Review {
     pub fn file(&self) -> Option<&FileMeta> {
         self.files.get(self.index()?)
     }
-    pub fn filter(&mut self, hide: bool) -> Result<()> {
+    pub fn toggle_filter(&mut self, filter: FileFilter) -> Result<()> {
+        self.set_filter(if self.filter == filter {
+            FileFilter::All
+        } else {
+            filter
+        })
+    }
+    fn set_filter(&mut self, filter: FileFilter) -> Result<()> {
         let old = self.index();
-        self.hide_tests = hide;
+        self.filter = filter;
         self.visible = self
             .files
             .iter()
             .enumerate()
-            .filter_map(|(i, f)| (!hide || !f.test).then_some(i))
+            .filter_map(|(i, f)| filter.includes(f).then_some(i))
             .collect();
         self.pos = old
             .and_then(|n| self.visible.iter().position(|&i| i >= n))
@@ -621,8 +660,8 @@ impl Review {
         );
         ensure!(t.sid == self.sid, "This is an earlier snapshot");
         let (idx, old, line) = (t.idx, t.side == "old", t.line);
-        if self.files[idx].test && self.hide_tests {
-            self.filter(false)?;
+        if !self.filter.includes(&self.files[idx]) {
+            self.set_filter(FileFilter::All)?;
         }
         let pos = self
             .visible
@@ -648,7 +687,7 @@ impl Review {
     }
     pub fn restore_focus(&mut self, previous: &Self) -> Result<()> {
         self.mode(previous.mode);
-        self.filter(previous.hide_tests)?;
+        self.set_filter(previous.filter)?;
         // A fix can close the selected thread just before its snapshot arrives.
         if let Some(thread) = previous.at_cursor().or_else(|| {
             let i = previous.highlights.get(&previous.doc.anchor())?.first()?;

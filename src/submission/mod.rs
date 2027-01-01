@@ -1,6 +1,6 @@
 //! Task-scoped PrePR submission. The UI owns drafts and exact approvals.
 mod draft;
-mod git;
+pub(crate) mod git;
 use crate::{
     data::{Model, Settings, Task, Workspace},
     input::{InputMode, TextInput},
@@ -48,6 +48,7 @@ impl Action {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Stage {
     Choose,
+    Checks,
     Consent,
     Edit,
     Checking,
@@ -82,8 +83,10 @@ struct Job {
     #[cfg(any(test, feature = "fixtures"))]
     fixture: bool,
     messages: Vec<Message>,
+    secrets: Vec<String>,
 }
 enum Event {
+    Checks(Option<(crate::checks::Summary, String)>, String),
     Draft(Result<BTreeMap<String, String>>),
     Preview(Result<Vec<git::Target>>),
     Done(Result<Vec<String>>),
@@ -93,6 +96,10 @@ pub struct Submission {
     pub stage: Stage,
     pub(crate) entries: Vec<Entry>,
     pub(crate) task: String,
+    pub(crate) checks: String,
+    pub(crate) checked: Option<(String, crate::checks::Summary, String)>,
+    check_rows: String,
+    fingerprint: Vec<u8>,
     pub(crate) pos: usize,
     pub(crate) open: usize,
     pub(crate) scroll: usize,
@@ -103,6 +110,8 @@ pub struct Submission {
     pub(crate) action: Action,
     pub(crate) success: bool,
     job: Job,
+    verification: Option<Box<crate::checks::Summary>>,
+    verification_enabled: bool,
     pub(crate) model: Model,
     draft_allowed: bool,
     moves: Vec<(String, String)>,
@@ -130,6 +139,26 @@ impl Submission {
         );
         ensure!(!r.files.is_empty(), "No changes to submit");
         ensure!(!task.finished(), "Reopen the task first");
+        let policy = cfg.checks.policy(&ws.root);
+        ensure!(
+            !r.files.iter().any(
+                |f| crate::checks::Policy::matches(policy.secrets(), &f.path)
+                    || crate::checks::Policy::matches(policy.secrets(), &f.prev)
+            ),
+            "Protected file in review. Remove it and refresh PrePR."
+        );
+        let mut verification = task.static_checks.clone();
+        if let Some(s) = verification.as_mut() {
+            let dir = ws.task_dir(&task.uid);
+            let stale = s.release.as_ref().is_some_and(|check| {
+                !check.passed.is_empty()
+                    && !crate::checks::release_stamp(&dir, &ws.root, &cfg.checks)
+                        .is_ok_and(|(id, _)| id == check.passed)
+            });
+            if stale || (policy.active() && !s.current(&dir, &ws.root, &cfg.checks)) {
+                s.invalidate()
+            }
+        }
         let title = draft::subject(&task.title);
         let mut counts = BTreeMap::<String, (usize, usize)>::new();
         let mut moves = vec![];
@@ -182,11 +211,27 @@ impl Submission {
             fixture: ws.is_fixture(),
             action: Action::Commit,
             messages: vec![],
+            secrets: policy.secrets().to_vec(),
         };
         Ok(Self {
             stage: Stage::Choose,
             entries,
             task: title,
+            checked: None,
+            fingerprint: r.fingerprint.clone(),
+            check_rows: task
+                .static_checks
+                .as_ref()
+                .map(|s| s.rows.clone())
+                .unwrap_or_default(),
+            checks: crate::checks::notice(
+                verification.as_deref(),
+                &r.fingerprint,
+                &cfg.checks,
+                &ws.root,
+            ),
+            verification,
+            verification_enabled: policy.active(),
             pos: 0,
             open: r.threads.iter().filter(|t| !t.closed).count(),
             scroll: 0,
@@ -198,7 +243,7 @@ impl Submission {
             success: false,
             job,
             model,
-            // A saved Review model or override authorizes this draft. Check the
+            // A saved Reviewer model or override authorizes this draft. Check the
             // original route, since resolve() also names implicit CLI defaults.
             draft_allowed: !route.name.trim().is_empty()
                 || task.approved.contains(&secrets::key_id(p)),
@@ -309,6 +354,11 @@ impl Submission {
         let event = match rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return false,
             Err(_) => {
+                if self.stage == Stage::Checks {
+                    self.rx = None;
+                    self.detail = "Static checks stopped before completing.".into();
+                    return true;
+                }
                 self.notice = "Submission worker stopped. Check Git before retrying.".into();
                 self.stage = Stage::Edit;
                 self.rx = None;
@@ -318,6 +368,17 @@ impl Submission {
         };
         self.rx = None;
         match event {
+            Event::Checks(result, label) => {
+                self.checks = label;
+                self.check_rows.clear();
+                if let Some((summary, text)) = result {
+                    self.verification = Some(Box::new(summary.clone()));
+                    self.check_rows.clone_from(&summary.rows);
+                    self.checked = Some((self.job.uid.clone(), summary, text));
+                }
+                self.detail = format!("{}\n\n{}", self.checks, self.check_rows);
+                self.notice = "See the lead conversation for the detailed report.".into();
+            }
             Event::Draft(Ok(mut drafts)) => {
                 let mut applied = 0;
                 for e in &mut self.entries {
@@ -340,7 +401,7 @@ impl Submission {
                 };
             }
             Event::Draft(Err(_)) => {
-                self.notice = "Review model unavailable. Using local draft.".into()
+                self.notice = "Reviewer model unavailable. Using local draft.".into()
             }
             Event::Preview(Ok(targets)) => {
                 self.approved = targets;
@@ -355,6 +416,40 @@ impl Submission {
                 #[cfg(any(test, feature = "fixtures"))]
                 if self.job.fixture {
                     self.detail.push_str("Test only. Nothing will be sent.\n")
+                }
+                if let Some(reason) =
+                    crate::checks::independent::Receipt::warning(&self.job.dir, &self.fingerprint)
+                {
+                    self.detail +=
+                        &format!("WARNING   {reason}. Y proceeds by your explicit decision.\n");
+                }
+                if let Some(s) = self.verification.as_deref()
+                    && let Some(release) = &s.release
+                {
+                    if release.passed.is_empty() || self.fingerprint != s.fingerprint {
+                        self.detail += "WARNING   Full regression unverified. Y proceeds by your explicit decision.\n";
+                    } else {
+                        self.detail += "Full regression passed on the task worktrees.\n";
+                    }
+                }
+                if self.verification_enabled {
+                    let matches = self.verification.as_deref().is_some_and(|s| {
+                        s.scope() == self.approved.len()
+                            && self
+                                .approved
+                                .iter()
+                                .all(|t| s.covers(&t.repo.name, &t.tree))
+                    });
+                    if matches {
+                        self.detail += &format!(
+                            "Verification passed for {} selected repositories.\n",
+                            self.approved.len()
+                        );
+                    } else {
+                        self.detail += "WARNING   Unverified for this selection.\n";
+                        self.detail +=
+                            &format!("{}\nY proceeds by your explicit decision.\n", self.checks);
+                    }
                 }
                 for (t, msg) in self.approved.iter().zip(&self.job.messages) {
                     self.detail += &format!(
@@ -442,7 +537,7 @@ impl Submission {
         if matches!(name, "Esc" | "Ctrl+c") {
             match self.stage {
                 Stage::Choose | Stage::Result => return Ok(true),
-                Stage::Consent | Stage::Edit => {
+                Stage::Consent | Stage::Edit | Stage::Checks => {
                     self.stop_draft();
                     self.stage = Stage::Choose;
                     self.notice.clear()
@@ -456,7 +551,7 @@ impl Submission {
             }
             return Ok(false);
         }
-        if matches!(self.stage, Stage::Result | Stage::Confirm) {
+        if matches!(self.stage, Stage::Result | Stage::Confirm | Stage::Checks) {
             match name {
                 "Up" | "PageUp" => {
                     self.scroll = self.scroll.saturating_sub(if name == "Up" { 1 } else { 6 })
@@ -472,6 +567,48 @@ impl Submission {
         }
         match self.stage {
             Stage::Choose => match name {
+                "v" | "V" | "r" | "R" => {
+                    self.stage = Stage::Checks;
+                    self.scroll = 0;
+                    self.notice.clear();
+                    self.detail = format!("{}\n\n{}", self.checks, self.check_rows);
+                    if name.eq_ignore_ascii_case("r") {
+                        let (dir, root, settings) =
+                            (self.job.dir.clone(), ws.root.clone(), cfg.checks.clone());
+                        let fingerprint = self.fingerprint.clone();
+                        let cancel = self.cancel.clone();
+                        let previous = self.verification.as_ref().and_then(|s| s.release.clone());
+                        if self.verification_enabled {
+                            if let Some(s) = &mut self.verification {
+                                s.invalidate();
+                            }
+                            self.checks = "Verification   Outdated until rerun finishes".into();
+                        }
+                        self.detail = "Running checks on all changed task worktrees…".into();
+                        self.worker(move || {
+                            let mut result = crate::checks::run(&dir, &root, &settings, || {
+                                cancel.load(Ordering::Relaxed)
+                            });
+                            if let (Some((summary, _)), Some(mut check)) = (&mut result, previous)
+                                && !settings.policy(&root).active()
+                            {
+                                if !crate::checks::release_stamp(&dir, &root, &settings)
+                                    .is_ok_and(|(id, _)| id == check.passed)
+                                {
+                                    check.passed.clear();
+                                }
+                                summary.release = Some(check);
+                            }
+                            let label = crate::checks::notice(
+                                result.as_ref().map(|(s, _)| s),
+                                &fingerprint,
+                                &settings,
+                                &root,
+                            );
+                            Event::Checks(result, label)
+                        });
+                    }
+                }
                 "Up" => self.pos = self.pos.saturating_sub(1),
                 "Down" => self.pos = (self.pos + 1).min(self.entries.len() - 1),
                 " " => self.entries[self.pos].selected ^= true,

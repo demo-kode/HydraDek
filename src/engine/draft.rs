@@ -13,7 +13,7 @@ pub(crate) fn request(
     let p = cfg
         .providers
         .get(model.provider)
-        .context("Review connection missing")?;
+        .context("Reviewer connection missing")?;
     if let Some(reason) = unavailable(p, model, home, prompt.len(), now()) {
         bail!("{reason}")
     }
@@ -51,7 +51,7 @@ pub(crate) fn request(
                     }
                 }
                 "result" => {
-                    ensure!(v["is_error"] != true, "Review model failed");
+                    ensure!(v["is_error"] != true, "Reviewer model failed");
                     if !text(&v["result"]).is_empty() {
                         answer = text(&v["result"]).to_owned();
                     }
@@ -106,7 +106,7 @@ pub(crate) fn request(
             "turn/completed" => {
                 ensure!(
                     v["params"]["turn"]["status"] == "completed",
-                    "Review model failed"
+                    "Reviewer model failed"
                 );
                 break;
             }

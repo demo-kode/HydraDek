@@ -11,7 +11,7 @@ use std::{
     process::Command,
 };
 
-fn desktop_home() -> Result<PathBuf> {
+pub(crate) fn desktop_home() -> Result<PathBuf> {
     let root = env::var_os("CODEX_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)

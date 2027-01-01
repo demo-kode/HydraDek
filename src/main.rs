@@ -186,7 +186,7 @@ fn attachment_links_are_escaped_local_urls() {
     assert!(prev.is_empty());
     assert!(!String::from_utf8(outside).unwrap().contains("\x1b]8;;"));
 }
-fn interact(app: &mut App) -> Result<()> {
+fn interact(app: &mut App, resume_deploy: Option<&str>) -> Result<()> {
     ensure!(
         io::stdout().is_terminal() && io::stdin().is_terminal(),
         "Open HydraDek in an interactive terminal"
@@ -199,6 +199,11 @@ fn interact(app: &mut App) -> Result<()> {
     let sampler = Sampler::start();
     let mut tty = Tty::enter()?;
     let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    if let Some(uid) = resume_deploy
+        && let Err(e) = app.resume_deploy(uid)
+    {
+        app.message = format!("Deployment recovery skipped. {e}");
+    }
     let mut last_links = Vec::new();
     let mut hand = false;
     let mut surface = Surface::default();
@@ -349,6 +354,8 @@ fn interact(app: &mut App) -> Result<()> {
                             } else {
                                 r.doc.step(delta)
                             }
+                        } else if app.screen == Screen::Context {
+                            app.scroll_context(delta);
                         } else if app.screen == Screen::Home {
                             app.scroll = app
                                 .scroll
@@ -379,6 +386,7 @@ fn main() -> Result<()> {
         }
     }
     let mut root = None;
+    let mut resume_deploy = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("_repo_tools") => {
@@ -388,6 +396,24 @@ fn main() -> Result<()> {
                 root = Some(PathBuf::from(
                     args.next().context("Missing workspace folder")?,
                 ))
+            }
+            Some("--resume-deploy") => {
+                let id = args.next().context("Missing task ID")?;
+                resume_deploy = Some(id.into_string().ok().context("Invalid task ID")?);
+            }
+            Some("--export-skill") => {
+                let parent = PathBuf::from(args.next().context("Specify the destination folder")?);
+                ensure!(
+                    args.next().is_none() && root.is_none(),
+                    "Use hdek --export-skill FOLDER"
+                );
+                println!("{}", hydradek::workflow::export(&parent)?.display());
+                return Ok(());
+            }
+            Some("--license") => {
+                println!("HydraDek © 2026 demo-kode   GPL-3.0-only   No warranty\n");
+                print!("{}", include_str!("../LICENSE"));
+                return Ok(());
             }
             Some("--version" | "-V") => {
                 println!("HydraDek {} (Rust)", env!("CARGO_PKG_VERSION"));
@@ -401,8 +427,11 @@ fn main() -> Result<()> {
                 #[cfg(target_os = "linux")]
                 println!("Run hdek-setup to configure GNOME or hdek-setup --check to inspect.");
                 println!(
-                    "hdek [--workspace FOLDER]\n\
+                    "hdek --license    Show the GNU GPL version 3 terms\n\
+                     hdek --export-skill FOLDER    Export the HydraDek workflow skill\n\
+                     hdek [--workspace FOLDER]\n\
                      hdek opens the current folder or the folder given by --workspace.\n\
+                     --resume-deploy TASK_ID checks an unanswered deploy request on the selected task and asks before local installation.\n\
                      It searches that folder for repositories and saves .hydradek/workspace.json there.\n\
                      Esc opens the menu. Ctrl+C copies selected text or exits from the board."
                 );
@@ -412,7 +441,7 @@ fn main() -> Result<()> {
         }
     }
     let mut app = App::new(Workspace::open(root)?)?;
-    let result = interact(&mut app);
+    let result = interact(&mut app, resume_deploy.as_deref());
     for tx in app.live.values() {
         let _ = tx.send(Control::Stop);
     }

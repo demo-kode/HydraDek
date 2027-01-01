@@ -218,6 +218,152 @@ fn setup(names: &[&str]) -> Result<(App, Vec<Repo>)> {
 }
 
 #[test]
+#[cfg(feature = "fixtures")]
+fn trusted_independent_commands_overlap_and_both_supply_evidence() -> Result<()> {
+    use hydradek::checks::{Mode, Policy, Profile};
+    let (mut app, repos) = setup(&["web", "api"])?;
+    app.cfg.checks.trusted_roots.insert(app.ws.root.clone());
+    let mut policy = Policy {
+        mode: Mode::Required,
+        ..Default::default()
+    };
+    for repo in repos {
+        policy.parallel_repos.insert(repo.origin.clone());
+        policy.profiles.insert(
+            repo.origin,
+            Profile {
+                command: format!("\"{}\" pair-check", env!("CARGO_BIN_EXE_hydradek-fixture")),
+                excluded: false,
+            },
+        );
+    }
+    app.cfg
+        .checks
+        .verification
+        .insert(app.ws.root.clone(), policy);
+    review(&mut app)?;
+    press(&mut app, 'r')?;
+    wait(&mut app);
+    let text = app.shipping.as_ref().unwrap().report();
+    assert!(
+        text.contains("web / tests   Passed") && text.contains("api / tests   Passed"),
+        "{text}"
+    );
+    Ok(())
+}
+#[test]
+fn required_verification_on_mixed_repositories_warns_and_leaves_manual_control() -> Result<()> {
+    use hydradek::checks::{Mode, Policy, Profile};
+    let (mut a, repos) = setup(&["web", "api"])?;
+    a.cfg.checks.trusted_roots.insert(a.ws.root.clone());
+    let mut p = Policy {
+        mode: Mode::Required,
+        ..Default::default()
+    };
+    for repo in repos {
+        p.profiles.insert(
+            repo.origin,
+            Profile {
+                command: if repo.name == "web" {
+                    "git rev-parse HEAD"
+                } else {
+                    "git --hydradek-invalid"
+                }
+                .into(),
+                excluded: false,
+            },
+        );
+    }
+    a.cfg.checks.verification.insert(a.ws.root.clone(), p);
+    review(&mut a)?;
+    press(&mut a, 'r')?;
+    wait(&mut a);
+    let report = a.shipping.as_ref().unwrap().report();
+    assert!(
+        report.contains("Verification   Failed")
+            && report.contains("web / tests   Passed")
+            && report.contains("api / tests   Failed"),
+        "{report}"
+    );
+    key(&mut a, K::Esc)?;
+    press(&mut a, ' ')?;
+    press(&mut a, 'a')?;
+    press(&mut a, 'n')?;
+    send(&mut a)?;
+    wait(&mut a);
+    check(&a, Stage::Confirm);
+    assert!(
+        a.shipping
+            .as_ref()
+            .unwrap()
+            .report()
+            .contains("Unverified for this selection")
+    );
+    Ok(())
+}
+
+#[test]
+fn static_checks_use_live_worktrees_and_leave_submit_to_the_user() -> Result<()> {
+    let (mut a, repos) = setup(&["web", "api"])?;
+    let web = &repos[0].path;
+    fs::write(
+        web.join("parser.rs"),
+        "fn parse() {\n    return; \n    unreachable();\n}\n",
+    )?;
+    let api = &repos[1].path;
+    fs::write(
+        api.join("package-lock.json"),
+        r#"{"packages":{"node_modules/a":{"resolved":"http://registry.example.org/pkg"}}}"#,
+    )?;
+    a.cfg.checks.tool_mut(0).command = "git rev-parse --is-inside-work-tree".into();
+    review(&mut a)?;
+    assert!(view(&a, 110, 27).contains("No results for this task"));
+    press(&mut a, 'r')?;
+    wait(&mut a);
+    check(&a, Stage::Checks);
+    let text = a.shipping.as_ref().unwrap().report();
+    assert!(
+        text.contains("Trust workspace") && text.contains("3 flagged"),
+        "{text}"
+    );
+    assert!(
+        text.contains("web / Dead code   Flag") && text.contains("api / Dependencies   Flag"),
+        "{text}"
+    );
+    assert!(
+        a.b.task().unwrap().agents[0]
+            .history
+            .last()
+            .unwrap()
+            .text
+            .contains("[Full report]")
+    );
+    key(&mut a, K::Esc)?;
+    check(&a, Stage::Choose);
+    press(&mut a, 'v')?;
+    assert!(a.shipping.as_ref().unwrap().report().contains("3 flagged"));
+    key(&mut a, K::Esc)?;
+    a.cfg.checks.trusted_roots.insert(a.ws.root.clone());
+    a.cfg.checks.tool_mut(5).enabled = false;
+    press(&mut a, 'r')?;
+    wait(&mut a);
+    let text = a.shipping.as_ref().unwrap().report();
+    assert_eq!(text.matches("Type checker   OK   git").count(), 2, "{text}");
+    assert!(text.contains("2 flagged"), "{text}");
+    key(&mut a, K::Esc)?;
+    fs::write(web.join("parser.rs"), "fn parse() {}\n")?;
+    press(&mut a, 'r')?;
+    wait(&mut a);
+    assert!(a.shipping.as_ref().unwrap().report().contains("Outdated"));
+    key(&mut a, K::Esc)?;
+    press(&mut a, 'a')?;
+    check(&a, Stage::Consent);
+    press(&mut a, 'n')?;
+    check(&a, Stage::Edit);
+    assert_eq!(git(&repos[0].origin, &["status", "--porcelain"])?, "");
+    Ok(())
+}
+#[test]
 fn commit_range_is_never_interpreted_as_a_worktree_path() -> Result<()> {
     let (mut a, repos) = setup(&["web"])?;
     let repo = &repos[0];

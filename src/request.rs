@@ -4,6 +4,8 @@ use std::sync::LazyLock;
 /// Both CLI tool requests and final agent replies use the same chooser.
 #[derive(Debug)]
 pub struct Request {
+    /// A late keypress must never answer a replacement request.
+    pub ticket: String,
     pub prompt: String,
     pub options: Vec<String>,
     pub approval: bool,
@@ -14,6 +16,12 @@ const KEYS: &str = "abcdefghijklmnpqrstuvwxyz123456789";
 /// A final question may follow a report which has its own lists or code.
 /// Match the control line only outside Markdown examples.
 pub(crate) fn input_block(text: &str) -> Option<(&str, &str)> {
+    input_marker(text).filter(|(_, question)| !question.is_empty())
+}
+
+// Preserve an empty marker until the provider has finished its reply. A
+// truncated decision is different from a successful turn with no question.
+pub(crate) fn input_marker(text: &str) -> Option<(&str, &str)> {
     if !text.contains("NEEDS_INPUT") {
         return None;
     }
@@ -31,11 +39,14 @@ pub(crate) fn input_block(text: &str) -> Option<(&str, &str)> {
             if n >= 3 {
                 fence = Some((ch, n));
             }
-        } else if s == "NEEDS_INPUT" && !line.starts_with("    ") && !line.starts_with('\t') {
-            let question = text[start + line.len()..].trim();
-            if !question.is_empty() {
-                block = Some((text[..start].trim_end(), question));
-            }
+        } else if !line.starts_with("    ")
+            && !line.starts_with('\t')
+            && let Some(rest) = line.trim_start().strip_prefix("NEEDS_INPUT")
+            && (rest.trim().is_empty() || rest.starts_with(':'))
+        {
+            let body = rest.strip_prefix(':').unwrap_or(rest);
+            let question = text[start + line.len() - body.len()..].trim();
+            block = Some((text[..start].trim_end(), question));
         }
         start += line.len();
     }
@@ -54,6 +65,7 @@ impl Request {
 
     pub fn approval(prompt: String) -> Self {
         Self {
+            ticket: crate::data::id(),
             prompt,
             options: vec!["Yes".into(), "No".into()],
             approval: true,
@@ -65,6 +77,7 @@ impl Request {
             return Self::from_text(&prompt);
         }
         Self {
+            ticket: crate::data::id(),
             prompt,
             options,
             approval: false,
@@ -112,6 +125,7 @@ impl Request {
             }
         }
         Self {
+            ticket: crate::data::id(),
             prompt,
             options,
             approval: false,
@@ -126,5 +140,27 @@ impl Request {
             return ['y', 'n'].get(i).copied();
         }
         KEYS.as_bytes().get(i).map(|c| *c as char)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn input_markers_require_a_real_unquoted_decision() {
+        assert_eq!(
+            input_block("Report\r\n  NEEDS_INPUT: Which?\r\nA) A"),
+            Some(("Report", "Which?\r\nA) A"))
+        );
+        for example in [
+            "    NEEDS_INPUT: ignored",
+            "```text\nNEEDS_INPUT: sample\n```",
+            "NEEDS_INPUTS",
+            "I saw NEEDS_INPUT",
+        ] {
+            assert!(input_marker(example).is_none());
+        }
+        assert_eq!(input_marker("Report\nNEEDS_INPUT"), Some(("Report", "")));
+        assert!(input_block("NEEDS_INPUT").is_none());
     }
 }

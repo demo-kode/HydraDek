@@ -122,6 +122,7 @@ fn highlight(buf: &mut Buffer, rect: Rect) {
 #[derive(Default)]
 pub struct Surface {
     pub links: Vec<VisibleLink>,
+    pub(crate) compact: Option<(Rect, String)>,
     rows: Vec<Row>,
     targets: Vec<(Rect, Target)>,
     styles: Vec<(Rect, Style)>,
@@ -502,6 +503,7 @@ struct Drag {
     anchor: Position,
     rows: Vec<Row>,
     link: Option<Target>,
+    compact: Option<String>,
 }
 
 #[derive(Default)]
@@ -607,10 +609,16 @@ impl Pointer {
                 } else {
                     None
                 };
+                let compact = map
+                    .compact
+                    .as_ref()
+                    .filter(|(area, _)| event.modifiers.is_empty() && area.contains(pos))
+                    .map(|(_, id)| id.clone());
                 self.down = Some(Drag {
                     anchor: pos,
                     rows,
                     link,
+                    compact,
                 });
             }
             Mouse::Drag(MouseButton::Left) | Mouse::Up(MouseButton::Left) => {
@@ -619,6 +627,20 @@ impl Pointer {
                 app.dirty = true;
                 if drag.anchor != pos {
                     drag.link = None;
+                    drag.compact = None;
+                }
+                if done && let Some(id) = drag.compact.take() {
+                    self.clear();
+                    if map
+                        .compact
+                        .as_ref()
+                        .is_some_and(|(area, target)| area.contains(pos) && id == *target)
+                        && app.b.agent().is_some_and(|a| a.id == id)
+                        && let Err(e) = app.compact_context()
+                    {
+                        app.message = format!("{e:#}");
+                    }
+                    return None;
                 }
                 if done && let Some(target) = drag.link.take() {
                     self.clear();

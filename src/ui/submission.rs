@@ -4,7 +4,8 @@ use crate::submission::{ACTIONS, Stage as Step, Submission};
 pub(super) fn draw(f: &mut Frame, a: Rect, app: &App, s: &Submission, links: &mut Surface) {
     let heading = match s.stage {
         Step::Choose => "Submit task",
-        Step::Consent => "Use the review model?",
+        Step::Checks => "Static checks",
+        Step::Consent => "Use the Reviewer model?",
         Step::Edit => s.action.label(),
         Step::Checking => "Checking submission",
         Step::Confirm => "Confirm submission",
@@ -40,6 +41,7 @@ pub(super) fn draw(f: &mut Frame, a: Rect, app: &App, s: &Submission, links: &mu
                 DIM,
                 SIDE,
             );
+            label(f, row(p, 2), clip(&s.checks, w), GOLD, SIDE);
             let n = last - 9;
             let start = window(s.entries.len(), s.pos, n);
             for (i, e) in s.entries.iter().enumerate().skip(start).take(n as usize) {
@@ -91,7 +93,7 @@ pub(super) fn draw(f: &mut Frame, a: Rect, app: &App, s: &Submission, links: &mu
                 GOLD,
                 SIDE,
             );
-            "Space  Select    A-D  Edit draft    Esc  Back"
+            "Space  Select    V  Checks    R  Run checks    A-D  Edit draft    Esc  Back"
         }
         Step::Consent => {
             label(f, row(p, 1), &s.model_name, BLUE, SIDE);
@@ -176,7 +178,7 @@ pub(super) fn draw(f: &mut Frame, a: Rect, app: &App, s: &Submission, links: &mu
                 "Waiting for Git to finish"
             }
         }
-        Step::Confirm | Step::Result => {
+        Step::Confirm | Step::Result | Step::Checks => {
             let rows = layout_text(&s.detail, std::iter::empty(), w, None);
             let height = (last - 2) as usize;
             s.scroll_max.set(rows.len().saturating_sub(height));
@@ -199,7 +201,13 @@ pub(super) fn draw(f: &mut Frame, a: Rect, app: &App, s: &Submission, links: &mu
             } else if more {
                 label(f, row(p, last - 1), "Up / Down  Scroll", DIM, SIDE)
             }
-            if s.stage == Step::Confirm {
+            if s.stage == Step::Checks {
+                if s.busy() {
+                    "Esc  Stop checks"
+                } else {
+                    "Esc  Back to Submit"
+                }
+            } else if s.stage == Step::Confirm {
                 if s.action == crate::submission::Action::Commit {
                     "[Y] Squash locally    [N] Edit    Esc  Back"
                 } else if s.action == crate::submission::Action::Pr {

@@ -194,7 +194,7 @@ mod tests {
         fs::create_dir(root.path().join("work"))?;
         let mut task = Task::new("Previous", Model::default());
         let mut a = Agent::new("Worker", Model::default());
-        a.specialty = Some(Specialty::Monitor);
+        a.specialty = Some(Specialty::Watcher);
         let prefix = "x".repeat(799);
         let cut = format!("{prefix}…");
         task.agents[0].post("Boot", &cut);

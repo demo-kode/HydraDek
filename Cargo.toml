@@ -1,6 +1,6 @@
 [package]
 name = "hydradek"
-version = "0.21.0-alpha.63"
+version = "0.21.0-alpha.64"
 edition = "2024"
 publish = false
 license = "GPL-3.0-only"
@@ -39,7 +39,7 @@ strip = true
 lto = "thin"
 codegen-units = 8
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography","Win32_Foundation","Win32_System_Threading","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging","Win32_Graphics_Gdi","Win32_System_DataExchange","Win32_System_Memory","Win32_System_Registry","Win32_System_Console","Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography","Win32_Foundation","Win32_System_Threading","Win32_System_JobObjects","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging","Win32_Graphics_Gdi","Win32_System_DataExchange","Win32_System_Memory","Win32_System_Registry","Win32_System_Console","Win32_UI_Shell"] }
 flate2 = "1"
 crc32fast = "1"
 [features]

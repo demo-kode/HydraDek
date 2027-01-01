@@ -740,7 +740,7 @@ fn ctrl_click_recovered_report_opens_the_complete_task_copy() -> Result<()> {
     let full = format!("{prefix}final observation");
     task.agents[0].post("Recovery", format!("{prefix}…"));
     let mut child = Agent::new("Renamed", Model::default());
-    child.specialty = Some(Specialty::Test);
+    child.specialty = Some(Specialty::Tester);
     child.post("agent", &full);
     task.agents.push(child);
     old.ws.save_board(&old.b)?;

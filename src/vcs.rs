@@ -1,9 +1,15 @@
+mod agent_push;
+pub(crate) mod integration;
+pub(crate) mod project;
+mod sources;
 use crate::data::*;
+pub(crate) use agent_push::AgentPush;
 use anyhow::{Context, Result, bail, ensure};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+pub(crate) use sources::{github_slug, research_sources, save_sources};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
@@ -34,7 +40,75 @@ pub fn command(cwd: &Path) -> Command {
     cmd
 }
 pub fn bytes(cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let out = command(cwd).args(args).output().context("Starting Git")?;
+    use std::{
+        io::Read,
+        process::Stdio,
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+    let mut cmd = command(cwd);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::child_process::prepare(&mut cmd);
+    let mut child = cmd.spawn().context("Starting Git")?;
+    let group = crate::child_process::Group::attach(&child);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let (tx, rx) = mpsc::channel();
+    let drain = |mut pipe: Box<dyn Read + Send>, stdout: bool| {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut buf = vec![];
+            let result = pipe.read_to_end(&mut buf).map(|_| buf);
+            let _ = tx.send((stdout, result));
+        });
+    };
+    drain(Box::new(child.stdout.take().unwrap()), true);
+    drain(Box::new(child.stderr.take().unwrap()), false);
+    drop(tx);
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut closed = 0;
+    let status = loop {
+        if Instant::now() >= deadline {
+            group.stop(&mut child);
+            let _ = child.wait();
+            bail!(
+                "Git {} timed out. Inspect the worktree before retrying.",
+                args[0]
+            );
+        }
+        if closed == 2 {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        } else {
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok((stream, Ok(buf))) => {
+                    if stream {
+                        stdout = buf
+                    } else {
+                        stderr = buf
+                    }
+                    closed += 1;
+                }
+                _ => {
+                    group.stop(&mut child);
+                    let _ = child.wait();
+                    bail!(
+                        "Git {} timed out or lost its output. Check worktree state.",
+                        args[0]
+                    )
+                }
+            }
+        }
+    };
+    let out = std::process::Output {
+        status,
+        stdout,
+        stderr,
+    };
     ensure!(
         out.status.success(),
         "Git {} failed in {}. {}",
@@ -83,18 +157,15 @@ pub struct Repo {
     pub origin: PathBuf,
 }
 pub fn manifest(dir: &Path) -> Result<Vec<Repo>> {
-    let path = dir.join("repos.json");
-    if !path.try_exists()? {
-        return Ok(vec![]);
-    }
-    let repos: Vec<Repo> = read(&path)?;
+    let repos = project::raw(dir)?;
     for r in &repos {
         ensure!(
             Path::new(&r.name)
                 .file_name()
                 .is_some_and(|n| n == r.name.as_str())
+                && !r.name.starts_with('.')
                 && r.path == dir.join("work").join(&r.name),
-            "Invalid checkout"
+            "Invalid task worktree"
         );
     }
     Ok(repos)
@@ -121,6 +192,22 @@ pub fn verify(r: &Repo) -> Result<()> {
     Ok(())
 }
 pub type Catalog = BTreeMap<String, PathBuf>;
+fn excluded(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with('.')
+        || matches!(
+            name.as_str(),
+            "target"
+                | "venv"
+                | "node_modules"
+                | "dist"
+                | "vendor"
+                | "build"
+                | "out"
+                | "__pycache__"
+                | "site-packages"
+        )
+}
 pub fn discover(root: &Path, home: &Path) -> Catalog {
     fn scan(p: &Path, depth: u8, limit: &mut usize, home: &Path, found: &mut Catalog) {
         if *limit == 0 || linked(p) || p.starts_with(home) {
@@ -135,6 +222,7 @@ pub fn discover(root: &Path, home: &Path) -> Catalog {
             {
                 let mut key = name.to_owned();
                 if key.eq_ignore_ascii_case("PLAN.md")
+                    || key.eq_ignore_ascii_case(crate::workflow::SPEC)
                     || key.starts_with('.')
                     || found.keys().any(|k| k.eq_ignore_ascii_case(&key))
                 {
@@ -161,25 +249,8 @@ pub fn discover(root: &Path, home: &Path) -> Catalog {
                 .collect::<Vec<_>>();
             folders.sort();
             for path in folders {
-                let name = path
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .to_ascii_lowercase();
-                if !name.starts_with('.')
-                    && !matches!(
-                        name.as_str(),
-                        "target"
-                            | "venv"
-                            | "node_modules"
-                            | "dist"
-                            | "vendor"
-                            | "build"
-                            | "out"
-                            | "__pycache__"
-                            | "site-packages"
-                    )
-                {
+                let name = path.file_name().unwrap().to_string_lossy();
+                if !excluded(&name) {
                     scan(&path, depth - 1, limit, home, found)
                 }
             }
@@ -189,7 +260,16 @@ pub fn discover(root: &Path, home: &Path) -> Catalog {
     let mut limit = 12000;
     if let Ok(path) = root.canonicalize() {
         let private = home.canonicalize().unwrap_or_else(|_| home.to_owned());
-        scan(&path, 4, &mut limit, &private, &mut out)
+        scan(&path, 4, &mut limit, &private, &mut out);
+        if path.join(".git").exists() && !linked(&crate::data::workspace_dir(&path)) {
+            scan(
+                &crate::data::workspace_dir(&path).join("repositories"),
+                1,
+                &mut limit,
+                &private,
+                &mut out,
+            );
+        }
     }
     out
 }
@@ -199,7 +279,7 @@ pub(crate) fn guard(dir: &Path) -> Result<File> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(dir.join("repos.lock"))?;
+        .open(project::lock_dir(dir)?.join("repos.lock"))?;
     file.lock_exclusive()?;
     Ok(file)
 }
@@ -213,6 +293,11 @@ pub fn attach(dir: &Path, catalog: &Catalog, keys: &[String]) -> Result<Vec<Stri
         uid.len() == 16 && uid.bytes().all(|c| c.is_ascii_hexdigit()),
         "Invalid task ID"
     );
+    if let Some(parent) = integration::parent(dir)? {
+        let names = attach(&parent, catalog, keys)?;
+        integration::populate(dir, &parent, &names)?;
+        return Ok(names);
+    }
     let _guard = guard(dir)?;
     let mut repos = manifest(dir)?;
     let mut names = vec![];
@@ -236,7 +321,7 @@ pub fn attach(dir: &Path, catalog: &Catalog, keys: &[String]) -> Result<Vec<Stri
             names.push(r.name.clone());
             continue;
         }
-        let base = git(origin, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+        let base = project::base(dir, origin)?;
         let branch = format!("hydradek/task-{}", &uid[..12]);
         let path = work.join(key);
         ensure!(
@@ -397,6 +482,27 @@ pub fn restore_missing(dir: &Path) -> Result<usize> {
     }
     Ok(missing.len())
 }
+pub(crate) fn check_operation(dir: &Path) -> Result<()> {
+    let git_dir = git(dir, &["rev-parse", "--absolute-git-dir"])?;
+    check_git_dir(Path::new(&git_dir))
+}
+fn check_git_dir(git_dir: &Path) -> Result<()> {
+    ensure!(
+        ![
+            "MERGE_HEAD",
+            "REVERT_HEAD",
+            "CHERRY_PICK_HEAD",
+            "rebase-merge",
+            "rebase-apply",
+            "sequencer"
+        ]
+        .iter()
+        .any(|f| git_dir.join(f).exists()),
+        "Finish the current Git operation first"
+    );
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Push {
     pub repo: Repo,
@@ -405,18 +511,26 @@ pub struct Push {
 }
 impl Push {
     pub fn prepare(dir: &Path, name: &str) -> Result<Self> {
+        let target = Self::inspect(dir, name)?;
+        target.require_clean()?;
+        Ok(target)
+    }
+    fn require_clean(&self) -> Result<()> {
+        ensure!(
+            git(&self.repo.path, &["status", "--porcelain"])?.is_empty(),
+            "Uncommitted changes remain. Stage the intended files and request a push again."
+        );
+        ensure!(self.head != self.repo.base, "No new commits");
+        Ok(())
+    }
+    fn inspect(dir: &Path, name: &str) -> Result<Self> {
         let repo = manifest(dir)?
             .into_iter()
             .find(|r| r.name == name)
             .context("Unknown task repository")?;
         verify(&repo)?;
         let p = &repo.path;
-        ensure!(
-            git(p, &["status", "--porcelain"])?.is_empty(),
-            "Commit the intended changes before pushing"
-        );
         let head = git(p, &["rev-parse", "HEAD"])?;
-        ensure!(head != repo.base, "No new commits");
         let remote = Self::destination(p)?;
         Ok(Self { repo, head, remote })
     }
@@ -443,6 +557,9 @@ impl Push {
             Self::prepare(dir, &self.repo.name)? == *self,
             "Branch, commit or remote changed. Request approval again."
         );
+        self.publish()
+    }
+    fn publish(&self) -> Result<String> {
         git(
             &self.repo.path,
             &[
@@ -462,22 +579,21 @@ impl Push {
         ))
     }
 }
-fn dispatch(dir: &Path, catalog: &Catalog, method: &str, p: &Value) -> Result<Value> {
+fn dispatch(dir: &Path, sources: &sources::Sources, method: &str, p: &Value) -> Result<Value> {
     match method {
         "initialize" => Ok(
             json!({"protocolVersion":p["protocolVersion"].as_str().unwrap_or("2025-06-18"),"capabilities":{"tools":{}},"serverInfo":{"name":"hydradek_repos","version":env!("CARGO_PKG_VERSION")}}),
         ),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools":[
- {"name":"list_repositories","description":"List the available repository IDs and their read-only original paths.","inputSchema":{"type":"object","properties":{}}},
- {"name":"use_repositories","description":"Attach shared worktrees of the requested IDs to this task before editing.","inputSchema":{"type":"object","properties":{"ids":{"type":"array","items":{"type":"string"}}},"required":["ids"]}}]})),
+ {"name":"list_repositories","description":"Rescan the workspace for local repository IDs and read-only paths. GitHub repositories can be attached directly even if absent from this list.","inputSchema":{"type":"object","properties":{}}},
+ {"name":"use_repositories","description":"Attach isolated repository worktrees. Pass local IDs or exact GitHub owner/repo names or URLs. For a requested GitHub repo, HydraDek reuses or downloads its clone automatically. Returns folders in your current checkout. Use each returned path directly. Research only returns existing paths for inspection.","inputSchema":{"type":"object","properties":{"ids":{"type":"array","items":{"type":"string"}}},"required":["ids"]}}]})),
         "tools/call" => {
             let value = match p["name"].as_str() {
-                Some("list_repositories") => json!(catalog),
-                Some("use_repositories") => json!(attach(
+                Some("list_repositories") => json!(sources.list()),
+                Some("use_repositories") => json!(sources.checkout(
                     dir,
-                    catalog,
-                    &serde_json::from_value::<Vec<String>>(p["arguments"]["ids"].clone())?
+                    serde_json::from_value::<Vec<String>>(p["arguments"]["ids"].clone())?
                 )?),
                 _ => bail!("Unknown repository tool"),
             };
@@ -488,14 +604,14 @@ fn dispatch(dir: &Path, catalog: &Catalog, method: &str, p: &Value) -> Result<Va
 }
 pub fn serve(path: &Path) -> Result<()> {
     let dir = path.parent().context("Missing task directory")?;
-    let catalog: Catalog = read(path)?;
+    let sources: sources::Sources = read(path)?;
     for line in io::stdin().lock().lines() {
         let v: Value = serde_json::from_str(&line?)?;
         let Some(id) = v.get("id") else { continue };
         let mut reply = json!({"jsonrpc":"2.0","id":id});
         match dispatch(
             dir,
-            &catalog,
+            &sources,
             v["method"].as_str().unwrap_or(""),
             &v["params"],
         ) {

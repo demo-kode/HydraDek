@@ -15,3 +15,7 @@ native dependencies, PROMPT-TERMINAL-LICENSE.txt for Prompt Terminal,
 and the six *-OFL.txt files for the bundled fonts. RUNTIME-NOTICES.txt
 covers additional native components and COPYRIGHT-library.html reproduces
 the Rust standard library notices from the release toolchain.
+
+The HydraDek workflow skill and built-in static checks use GPL-3.0-only.
+External check commands, provider CLIs and advisory databases are supplied
+separately and retain their own terms.

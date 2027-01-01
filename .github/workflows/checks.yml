@@ -37,6 +37,15 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --offline --all-targets --features fixtures -- -D warnings
       - run: cargo clippy --locked --offline --bin hdek -- -D warnings
+      - name: Verify decision logic is standalone
+        shell: bash
+        run: |
+          rustc --edition=2024 --test src/checks/verdict.rs -o target/verdict.exe
+          ./target/verdict.exe
+          cp src/checks/verdict.rs target/coupled.rs
+          echo 'use crate::ui::App;' >> target/coupled.rs
+          if rustc --edition=2024 --test target/coupled.rs -o target/coupled.exe 2>target/coupled.log; then exit 1; fi
+          grep -q 'crate::ui' target/coupled.log
       - name: Rust tests with offline provider fixtures
         run: cargo test --offline --locked --features fixtures
       - name: Check release tooling

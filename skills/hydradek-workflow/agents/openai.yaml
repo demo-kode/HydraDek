@@ -1,0 +1,4 @@
+interface:
+  display_name: "HydraDek workflow"
+  short_description: "Plan changes and coordinate independent code, tests and review"
+  default_prompt: "Use $hydradek-workflow to plan this task, hand off implementation and testing, and compare actual impact with the estimate."

@@ -36,6 +36,9 @@ The source archive includes the project tree, Cargo dependencies, offline Cargo 
 - SQLite is bundled through libsqlite3-sys. The SQLCipher feature is off. [SQLite describes its public-domain status](https://sqlite.org/copyright.html).
 - The CPU voice helper links whisper.cpp and ggml under MIT, and miniaudio under MIT-0. The optional model is downloaded separately on first use. No recordings or model weights ship in the packages.
 - Six font families have separate OFL notices. Prompt Terminal retains its MIT notice. Codex, Claude Code and Git are external programs installed separately.
+- The five built-in static scans and the exported workflow skill are part of HydraDek under GPL-3.0-only. The exported skill includes its own copy of LICENSE. Type checkers, OSV-Scanner, external commands and vulnerability databases are user installations. Review their individual terms before bundling any of them.
+- Both installers include `packaging/RUNTIME-NOTICES.txt` and the release Rust toolchain’s `COPYRIGHT-library.html`. The runtime file covers the YaRN credit from ggml, musl 1.2.5, LLVM libunwind and the GCC runtime exception. Keep the notices with any portable copy too.
+- Before changing Rust, the Linux C runtime or whisper.cpp, recheck the upstream notices against the new versions. The source build verifies attribution against the pinned voice archive. New Cargo license expressions require review in `scripts/audit_notices.py`. The installer tests compare the installed license files with the source tree.
 - Review changes to licenses, embedded resources and optional build features manually on dependency upgrades. Inventory checks do not constitute legal clearance.
 
 ## Build from a clean release commit

@@ -452,7 +452,7 @@ fn exercise_provider(claude: bool, steer: bool) -> Result<()> {
         key(&mut a, K::Down)?;
         assert_eq!(
             a.b.agent().unwrap().specialty,
-            Some(hydradek::data::Specialty::Monitor)
+            Some(hydradek::data::Specialty::Watcher)
         );
         wait(&mut a, true);
         assert!(!a.live.is_empty());
