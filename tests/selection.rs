@@ -71,16 +71,16 @@ fn copied(pointer: &mut Pointer) -> Result<String> {
 #[test]
 fn keyboard_selection_edit_paste_and_masking() -> Result<()> {
     for mode in [InputMode::Line, InputMode::Area] {
-        let mut input = TextInput::new(mode, "testÃ©ðŸŒŽ");
+        let mut input = TextInput::new(mode, "testé🌎");
         input.edit(KeyEvent::new(K::Left, M::SHIFT));
         input.edit(KeyEvent::new(K::Left, M::SHIFT));
         input.copy(|t| {
-            assert_eq!(t, "Ã©ðŸŒŽ");
+            assert_eq!(t, "é🌎");
             Ok(())
         })?;
         input.edit(KeyEvent::new(K::Home, M::SHIFT));
         input.edit(KeyEvent::new(K::Char('a'), M::NONE));
-        assert_eq!(input.text, "aÃ©ðŸŒŽ");
+        assert_eq!(input.text, "aé🌎");
         input.edit(KeyEvent::new(K::Char('a'), M::CONTROL));
         input.masked = true;
         assert!(input.copy(|_| unreachable!()).is_err());
@@ -112,7 +112,7 @@ fn keyboard_selection_edit_paste_and_masking() -> Result<()> {
 #[test]
 fn editor_mouse_and_keyboard_share_the_selection() -> Result<()> {
     let mut app = fixture()?;
-    app.paste(Paste::Text("start\tæ¼¢\n  end!".into()))?;
+    app.paste(Paste::Text("start\t漢\n  end!".into()))?;
     let (surface, buf) = draw(&app, 92)?;
     let a = find(&buf, "start");
     let b = find(&buf, "end!");
@@ -121,7 +121,7 @@ fn editor_mouse_and_keyboard_share_the_selection() -> Result<()> {
     let (_, selected) = draw(&app, 92)?;
     assert_eq!(selected[b].bg, Color::Rgb(119, 255, 174));
     let input = app.focused_input().unwrap();
-    assert_eq!(&input.text[input.selection().unwrap()], "start\tæ¼¢\n  end");
+    assert_eq!(&input.text[input.selection().unwrap()], "start\t漢\n  end");
     app.paste(Paste::Text("replacement".into()))?;
     assert_eq!(app.focused_input().unwrap().text, "replacement!");
     app.key(KeyEvent::new(K::Char('a'), M::CONTROL))?;
@@ -274,12 +274,12 @@ fn markdown_images_show_only_clickable_titles() -> Result<()> {
     let path = "project/packages/worker/services/preview-reports/windows/.artifacts/details.png";
     let url = "https://example.org/screen.png";
     let raw = format!(
-        "![Dark retro dashboard]({path}) Â· [Fixture](fixture.html)\n![**Preview**]({url} \"Tooltip\")"
+        "![Dark retro dashboard]({path}) · [Fixture](fixture.html)\n![**Preview**]({url} \"Tooltip\")"
     );
     app.b.agent_mut().unwrap().streaming = raw.clone();
     let (surface, buf) = draw(&app, 100)?;
     let mut pointer = Pointer::default();
-    let (x, y) = find(&buf, "Dark retro dashboard Â· Fixture");
+    let (x, y) = find(&buf, "Dark retro dashboard · Fixture");
     assert_eq!(buf[(x - 1, y)].symbol(), " ");
     let preview = find(&buf, "Preview");
     assert!(buf[preview].modifier.contains(Modifier::BOLD));
@@ -314,10 +314,9 @@ fn markdown_images_show_only_clickable_titles() -> Result<()> {
 fn empty_image_labels_keep_a_click_target_without_exposing_the_path() -> Result<()> {
     let mut app = fixture()?;
     app.b.agent_mut().unwrap().streaming =
-        "![](a.png \"RÃ©sumÃ©\") Â· ![](b.png) Â· [Report](report.html)\n`![Literal](code.png)`"
-            .into();
+        "![](a.png \"Résumé\") · ![](b.png) · [Report](report.html)\n`![Literal](code.png)`".into();
     let (surface, buf) = draw(&app, 100)?;
-    let (x, y) = find(&buf, "RÃ©sumÃ© Â· Image Â· Report");
+    let (x, y) = find(&buf, "Résumé · Image · Report");
     find(&buf, "`![Literal](code.png)`");
     let mut pointer = Pointer::default();
     for (offset, name) in [(0, "a.png"), (9, "b.png"), (17, "report.html")] {
@@ -739,7 +738,7 @@ fn ctrl_click_recovered_report_opens_the_complete_task_copy() -> Result<()> {
     let task = old.b.task_mut().unwrap();
     let prefix = "word ".repeat(480);
     let full = format!("{prefix}final observation");
-    task.agents[0].post("Recovery", format!("{prefix}â€¦"));
+    task.agents[0].post("Recovery", format!("{prefix}…"));
     let mut child = Agent::new("Renamed", Model::default());
     child.specialty = Some(Specialty::Test);
     child.post("agent", &full);
