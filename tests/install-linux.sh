@@ -68,6 +68,10 @@ bash install.sh --check
 before=$(<fake/log)
 bash install.sh
 [[ $(<fake/log) == "$before" ]]
+echo "'cdesk-contrast'" > fake/visible-name
+echo "'Custom 12'" > fake/font
+bash install.sh
+[[ $(<fake/visible-name) == "'HydraDek-contrast'" && $(<fake/font) == "'Custom 12'" ]]
 mkdir "launch folder"
 (cd "launch folder" && "$HOME/.local/bin/hdek-gnome" --workspace "/repo with spaces")
 [[ $(<fake/launch) == *"--profile=HydraDek-contrast"* && $(<fake/launch) == *"/repo with spaces" ]]

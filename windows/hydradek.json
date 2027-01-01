@@ -2,6 +2,7 @@
     "profiles": [
         {
             "name": "HydraDek-contrast",
+            "guid": "{75e2bb58-6616-4f27-9a48-bde6b253f048}",
             "icon": "%LOCALAPPDATA%/Microsoft/Windows Terminal/Fragments/hydradek/hydradek.png",
             "font": {
                 "face": "Departure Mono, Cascadia Mono",

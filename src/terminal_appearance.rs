@@ -24,7 +24,7 @@ pub fn saved() -> Result<Appearance> {
 fn dedicated() -> bool {
     env::var("WT_PROFILE_ID").is_ok_and(|id| {
         id.trim_matches(['{', '}'])
-            .eq_ignore_ascii_case("c26fa032-4832-51c2-927e-8f60f33a0966")
+            .eq_ignore_ascii_case("75e2bb58-6616-4f27-9a48-bde6b253f048")
     })
 }
 #[cfg(windows)]

@@ -78,6 +78,13 @@ mod upgrade_tests {
         let old = root.join(".cdesk-rust");
         private(&old)?;
         assert_eq!(workspace_dir(root), old);
+        let lock_path = old.join("board.lock");
+        let _guard = lock(&lock_path)?;
+        assert!(lock(&workspace_dir(root).join("board.lock")).is_err());
+        fs::create_dir(root.join(".cdesk-attachments"))?;
+        let prompt = crate::attachments::prompt(root, "read previous image", &[]);
+        assert!(prompt.contains(".cdesk-attachments/"));
+        assert!(prompt.ends_with("read previous image"));
         private(&root.join(".hydradek"))?;
         assert_eq!(workspace_dir(root), root.join(".hydradek"));
         Ok(())

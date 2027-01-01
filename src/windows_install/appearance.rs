@@ -231,6 +231,7 @@ mod tests {
         let changed: Value = serde_json::from_slice(&fs::read(&file)?)?;
         let p = &changed["profiles"][0];
         assert_eq!(p["font"]["face"], "Space Mono, Cascadia Mono");
+        assert_eq!(p["guid"], "{75e2bb58-6616-4f27-9a48-bde6b253f048}");
         assert_eq!(p["background"], "#101B61");
         assert_eq!(p["font"]["features"]["liga"], 0);
         assert_eq!(

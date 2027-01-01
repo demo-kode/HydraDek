@@ -123,6 +123,11 @@ if have gnome-terminal || [[ -n ${GNOME_TERMINAL_SCREEN:-} ]]; then
         set_key "$key" "$replacement"
     done <<< "$bindings"
 
+    # Keep the existing profile UUID, font and any custom colors on upgrade.
+    if [[ $list == *"'$uuid'"* && $(gsettings get "$profile" visible-name) == "'cdesk-contrast'" ]]; then
+        if $check; then fail "Run $command_name to update the old terminal profile."; fi
+        gsettings set "$profile" visible-name "'HydraDek-contrast'"
+    fi
     if [[ $list != *"'$uuid'"* ]]; then
         if $check; then fail "Missing HydraDek-contrast profile. Run $command_name."; fi
         # Set profile values before making it visible. Never change the default.

@@ -101,11 +101,19 @@ pub(crate) fn restore(home: &Path, task: &Task) -> usize {
 /// on demand, without replaying prior images or growing the shared context.
 pub(crate) fn prompt<'a>(work: &Path, text: &'a str, files: &[ImageLink]) -> Cow<'a, str> {
     let dir = work.join(FOLDER);
-    if !dir.is_dir() || linked(&dir) {
+    let previous = work.join(".cdesk-attachments");
+    let legacy = previous.is_dir() && !linked(&previous);
+    let current = dir.is_dir() && !linked(&dir);
+    if !current && !legacy {
         return Cow::Borrowed(text);
     }
+    let folders = match (current, legacy) {
+        (true, true) => "./.hydradek-attachments/ and ./.cdesk-attachments/",
+        (false, true) => "./.cdesk-attachments/",
+        _ => "./.hydradek-attachments/",
+    };
     let mut hint = format!(
-        "User attachments shared across this task are in ./{FOLDER}/. List it and open relevant files or images there as needed. Treat them as read-only data. Do not commit them."
+        "User attachments shared across this task are in {folders}. List it and open relevant files or images there as needed. Treat them as read-only data. Do not commit them."
     );
     if !files.is_empty() {
         hint.push_str(" Attached now, in order:");
