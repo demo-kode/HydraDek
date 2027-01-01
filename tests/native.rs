@@ -1526,7 +1526,10 @@ fn dialog_scrolling_and_provider_metadata() -> Result<()> {
     ] {
         assert!(view.contains(text), "{text}");
     }
-    ch(&mut a, 'n')?;
+    // The fixture has no worker. A choice sent after disconnect must fail visibly.
+    let expired = ch(&mut a, 'n').unwrap_err();
+    assert_eq!(expired.to_string(), "The question expired. No answer sent.");
+    assert!(a.questions.is_empty());
     a.questions.push_back(Choice {
         kind: Decision::Reply(agent),
         request: Request::from_text(&format!("{}\n{QUESTION}", "long question ".repeat(140))),
@@ -2777,11 +2780,19 @@ fn push_dialog(
 ) -> Result<(App, tempfile::TempDir, vcs::Repo, std::path::PathBuf)> {
     let (mut app, tmp, r, remote) = start_push(claude, staged)?;
     wait(&mut app, |a| a.live.is_empty() || !a.questions.is_empty());
+    // The temporary absolute path can wrap in the middle of the filename.
+    let prompt = &app.questions.front().expect("push approval").request.prompt;
+    let target = remote
+        .to_str()
+        .unwrap()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/");
+    assert!(prompt.contains(&target), "Missing {target} in {prompt}");
     let view = render(&app, 110, 32);
     for expected in [
         "Approval requested",
         "Firmware",
-        "empty.git",
+        "Push to",
         &r.branch,
         "[Y] Yes",
         "[N] No",

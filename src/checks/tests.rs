@@ -245,15 +245,14 @@ fn report_gaps_for_binary_source_and_skip_disabled_tools() -> Result<()> {
 
 #[test]
 fn external_commands_are_literal_and_require_exact_workspace_trust() -> Result<()> {
+    let program = if cfg!(windows) {
+        r"C:\Program Files\tool.exe"
+    } else {
+        "/opt/Test Tools/tool"
+    };
     assert_eq!(
-        parse(r#""C:\Program Files\tool.exe" --flag "input with spaces" && git"#)?,
-        [
-            r#"C:\Program Files\tool.exe"#,
-            "--flag",
-            "input with spaces",
-            "&&",
-            "git"
-        ]
+        parse(&format!(r#""{program}" --flag "input with spaces" && git"#))?,
+        [program, "--flag", "input with spaces", "&&", "git"]
     );
     for invalid in ["", "./tool", "cmd\nmore", "\"unclosed"] {
         assert!(parse(invalid).is_err());
