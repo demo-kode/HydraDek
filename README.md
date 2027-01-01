@@ -18,7 +18,7 @@
 
 [![HydraDek task board with two tasks, a lead agent, and three subtasks working on resumable uploads](docs/images/board.png)](docs/images/board.png)
 
-## One task, two repositories
+## One task, many repositories
 
 To add support for resumable uploads, Codex updates `sync-cli` while Claude changes `storage-api`. A third agent tests what happens when the connection drops.
 
