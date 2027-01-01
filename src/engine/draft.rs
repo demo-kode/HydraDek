@@ -71,7 +71,7 @@ pub(crate) fn request(
                         opts["model"] = json!(model.name)
                     }
                     if !p.url.is_empty() {
-                        opts["modelProvider"] = json!("cdesk")
+                        opts["modelProvider"] = json!("hydradek")
                     }
                     proc.rpc("thread/start", opts, 2)?;
                 }

@@ -9,7 +9,7 @@ from pathlib import Path
 from terminal_test import WIN, Terminal, git, prepare
 import shlex
 
-app = shutil.which("cdesk")
+app = shutil.which("hdek")
 assert app
 os.environ["TEST_APP"] = app
 
@@ -22,7 +22,7 @@ def exercise(provider, cli=False):
         base = base / ("x" * max(1, 182 - len(str(sample))))
     root, repo = prepare(base)
     os.environ["TEST_LOG"] = str(base / "peer.log")
-    os.environ["CDESK_HOME"] = str(base / "state")
+    os.environ["HYDRADEK_HOME"] = str(base / "state")
     if not cli:
         peer = Path(__file__).resolve().with_name("protocol_peer.py")
         wrapper = base / ("peer.cmd" if WIN else "peer")
@@ -71,7 +71,7 @@ def exercise(provider, cli=False):
         assert ui.wait("WORKTREE READY", "Stopped", "Failed", timeout=28) == "WORKTREE READY"
         ui.wait("Done")
         paths = list((base / "state/tasks").glob("*/work/hello/README.md"))
-        assert len(paths) == 1 and paths[0].read_text().strip() == "Hello from cdesk"
+        assert len(paths) == 1 and paths[0].read_text().strip() == "Hello from hydradek"
         assert (repo / "README.md").read_text() == "Initial line\n" and not git(
             repo, "status", "--porcelain"
         )
@@ -84,7 +84,7 @@ def exercise(provider, cli=False):
         ui.send("r")
         assert ui.wait("Tests hidden", "Invalid checkout") == "Tests hidden"
         ui.wait("Initial line")
-        ui.wait("Hello from cdesk")
+        ui.wait("Hello from hydradek")
         ui.send("\x13")
         ui.wait("Submit task")
         ui.send("a")
@@ -103,7 +103,7 @@ def exercise(provider, cli=False):
         assert git(task, "log", "-1", "--format=%s") == "Verify clean install"
         assert git(task, "log", "-1", "--format=%b") == "- Update greeting"
         assert git(
-            task, "for-each-ref", "--format=%(objectname)", "refs/cdesk/before-submit"
+            task, "for-each-ref", "--format=%(objectname)", "refs/hydradek/before-submit"
         ) == git(repo, "rev-parse", "HEAD")
         assert not git(task, "remote")
         assert (
@@ -127,7 +127,7 @@ def exercise(provider, cli=False):
         ui.wait("Review saved")
         ui.send("\x1br")
         ui.wait("Tests hidden")
-        ui.wait("Hello from cdesk")
+        ui.wait("Hello from hydradek")
         ui.wait("Initial line")
         print("PASS", provider, "saved board, restart and reopened PrePR")
         ui.send("\x03", 1)

@@ -77,6 +77,18 @@ impl Scheme {
             ],
         }
     }
+    pub(crate) fn watermark(self) -> (Color, Color) {
+        let palette = self.colors();
+        let [_, r, g, b] = palette[2].to_be_bytes();
+        let [_, x, y, z] = palette[10].to_be_bytes();
+        let tint = |weight: u16| {
+            let mix = |a: u8, b: u8| {
+                ((u16::from(a) * (100 - weight) + u16::from(b) * weight) / 100) as u8
+            };
+            Color::Rgb(mix(r, x), mix(g, y), mix(b, z))
+        };
+        (tint(30), tint(15))
+    }
     pub fn background(self) -> u32 {
         self.colors()[0]
     }

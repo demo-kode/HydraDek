@@ -1,4 +1,4 @@
-"""Prepare an offline source tree and assemble the four cdesk release assets."""
+"""Prepare an offline source tree and assemble the four hydradek release assets."""
 
 import argparse
 import hashlib
@@ -29,9 +29,9 @@ def version(root=ROOT):
 
 def filenames(v):
     return (
-        f"cdesk-{v}-x64.msi",
-        f"cdesk_{v.replace('-', '~')}-1_amd64.deb",
-        f"cdesk-{v}-source.tar.gz",
+        f"hydradek-{v}-x64.msi",
+        f"hydradek_{v.replace('-', '~')}-1_amd64.deb",
+        f"hydradek-{v}-source.tar.gz",
     )
 
 

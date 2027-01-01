@@ -1,11 +1,17 @@
 [package]
-name = "cdesk"
-version = "0.21.0-alpha.62"
+name = "hydradek"
+version = "0.21.0-alpha.63"
 edition = "2024"
 publish = false
 license = "GPL-3.0-only"
 authors = ["demo-kode"]
 description = "A native terminal workspace for coding agents and multi-repository PrePR reviews"
+
+default-run = "hdek"
+
+[[bin]]
+name = "hdek"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
@@ -40,7 +46,7 @@ crc32fast = "1"
 fixtures = []
 
 [[bin]]
-name = "cdesk-fixture"
+name = "hydradek-fixture"
 path = "fixtures/cli.rs"
 required-features = ["fixtures"]
 test = false

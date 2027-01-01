@@ -82,8 +82,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "cdesk"
-version = "0.21.0-alpha.62"
+name = "hydradek"
+version = "0.21.0-alpha.63"
 dependencies = [
  "anyhow",
  "base64",

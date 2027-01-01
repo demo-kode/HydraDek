@@ -429,7 +429,7 @@ impl App {
                 let Some((report, question)) = crate::request::input_block(&last.text) else {
                     continue;
                 };
-                if question.starts_with("CDESK_PUSH ") {
+                if question.starts_with("HYDRADEK_PUSH ") {
                     continue;
                 }
                 let question = question.to_owned();

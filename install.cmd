@@ -1,10 +1,10 @@
 @echo off
 setlocal
-set "EXE=%~dp0cdesk.exe"
-if not exist "%EXE%" if defined CARGO_TARGET_DIR set "EXE=%CARGO_TARGET_DIR%\release\cdesk.exe"
-if not exist "%EXE%" set "EXE=%~dp0target\release\cdesk.exe"
+set "EXE=%~dp0hdek.exe"
+if not exist "%EXE%" if defined CARGO_TARGET_DIR set "EXE=%CARGO_TARGET_DIR%\release\hdek.exe"
+if not exist "%EXE%" set "EXE=%~dp0target\release\hdek.exe"
 if not exist "%EXE%" (
-    echo Install cdesk with the MSI or build cdesk.exe first.
+    echo Install HydraDek with the MSI or build hdek.exe first.
     exit /b 1
 )
 if /i "%~1"=="--check" goto check

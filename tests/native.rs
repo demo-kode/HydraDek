@@ -1,5 +1,6 @@
 use anyhow::Result;
-use cdesk::{
+use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
+use hydradek::{
     app::{App, COLORS, Choice, Decision, FormKind, Screen},
     capture,
     data::*,
@@ -8,7 +9,6 @@ use cdesk::{
     review::{Doc, Review, Row, publish},
     ui, vcs,
 };
-use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
 use ratatui::{Terminal, backend::TestBackend};
 use std::{
     fs, thread,
@@ -128,7 +128,7 @@ fn scroll_history_while_composing_and_send_multiline() -> Result<()> {
         "First\nSecond\nThird\nFourth\nFifth\nLast"
     );
     for (_, tx) in a.live.drain() {
-        let _ = tx.send(cdesk::engine::Control::Stop);
+        let _ = tx.send(hydradek::engine::Control::Stop);
     }
     Ok(())
 }
@@ -364,7 +364,7 @@ fn token_meter_uses_selected_context_and_fits_at_minimum_width() -> Result<()> {
 }
 #[test]
 fn weekly_meter_follows_provider_and_preserves_the_header() -> Result<()> {
-    use cdesk::metrics::WeeklyUsage;
+    use hydradek::metrics::WeeklyUsage;
     let mut a = fixture()?;
     a.b.agent_mut().unwrap().model.provider = 1;
     assert_eq!(a.weekly_percent(), Some(38));
@@ -748,7 +748,7 @@ fn overrides_apply_across_tasks_and_prepr_and_can_be_cleared() -> Result<()> {
     };
     let mut a = fixture()?;
     key(&mut a, K::Esc)?;
-    assert!(cdesk::app::MENU.contains(&"Models"));
+    assert!(hydradek::app::MENU.contains(&"Models"));
     assert!(!a.settings_items().contains(&"Models"));
     for _ in 0..2 {
         key(&mut a, K::Down)?;
@@ -844,7 +844,7 @@ fn overrides_apply_across_tasks_and_prepr_and_can_be_cleared() -> Result<()> {
     assert_disabled(&a);
     assert!(a.b.task().unwrap().effective_override(&a.cfg).is_none());
     for tx in a.live.values() {
-        let _ = tx.send(cdesk::engine::Control::Stop);
+        let _ = tx.send(hydradek::engine::Control::Stop);
     }
     Ok(())
 }
@@ -912,8 +912,8 @@ fn first_request_uses_the_draft_override_instead_of_the_global_model() -> Result
     a.ws.fixture = false;
     a.ws.root = temp.path().to_owned();
     let p = &mut a.cfg.providers[0];
-    p.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
-    *p = cdesk::engine::catalog(&a.ws.home, p)?;
+    p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
+    *p = hydradek::engine::catalog(&a.ws.home, p)?;
     p.auto = false;
     a.cfg.agent_override = Some(Model {
         provider: 0,
@@ -960,11 +960,11 @@ fn excluded_defaults_and_specialists_fall_back_with_consent_but_review_and_overr
     a.ws.fixture = false;
     a.ws.root = temp.path().to_owned();
     let p = &mut a.cfg.providers[0];
-    p.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
+    p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
     p.models = vec!["excluded".into(), "mock".into()];
     p.preferred_model = "excluded".into();
     p.harness_excluded.insert("excluded".into());
-    let grant = cdesk::secrets::key_id(p);
+    let grant = hydradek::secrets::key_id(p);
     a.b.task_mut().unwrap().approved.push(grant);
     let launch = |app: &mut App, text: &str| -> Result<()> {
         key(app, K::Enter)?;
@@ -1033,9 +1033,9 @@ fn provider_cannot_substitute_an_excluded_model_at_thread_start() -> Result<()> 
     a.ws.fixture = false;
     a.ws.root = temp.path().to_owned();
     let p = &mut a.cfg.providers[0];
-    p.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
+    p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
     p.harness_excluded.insert("mock".into());
-    let grant = cdesk::secrets::key_id(p);
+    let grant = hydradek::secrets::key_id(p);
     a.b.task_mut().unwrap().approved.push(grant);
     key(&mut a, K::Enter)?;
     a.insert("must never reach turn/start");
@@ -1062,12 +1062,12 @@ fn direct_model_skips_lead_delegation_and_fallback() -> Result<()> {
     a.ws.fixture = false;
     a.ws.root = temp.path().to_owned();
     let p = &mut a.cfg.providers[0];
-    p.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
+    p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
     p.auto = false;
     a.b.task_mut()
         .unwrap()
         .approved
-        .push(cdesk::secrets::key_id(p));
+        .push(hydradek::secrets::key_id(p));
     let fixed = Model {
         provider: 0,
         name: "mock".into(),
@@ -1226,7 +1226,7 @@ fn missed_question_reopens_once_and_keeps_progress_out_of_choices() -> Result<()
     }
     task.agents[1].post("you", "Keep the plan");
     task.agents[2].post("agent", "~~~text\nNEEDS_INPUT\nExample\n~~~");
-    task.agents[3].post("agent", "Report\nNEEDS_INPUT\nCDESK_PUSH mock");
+    task.agents[3].post("agent", "Report\nNEEDS_INPUT\nHYDRADEK_PUSH mock");
     let mut b = Board::default();
     b.projects.push(Project {
         name: "Test".into(),
@@ -1270,11 +1270,11 @@ fn task_context_reaches_cli_once_per_public_change_across_restarts() -> Result<(
     ws.fixture = false;
     let mut cfg = Settings::default();
     let p = &mut cfg.providers[0];
-    p.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
-    *p = cdesk::engine::catalog(&ws.home, p)?;
+    p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
+    *p = hydradek::engine::catalog(&ws.home, p)?;
     let mut task = Task::new("TEST-GOAL", Model::default());
     let file = ws.task_dir(&task.uid).join("context.json");
-    task.approved.push(cdesk::secrets::key_id(p));
+    task.approved.push(hydradek::secrets::key_id(p));
     task.agents[0].status = State::Done;
     task.agents[0].post("agent", "SHARED-FIRST");
     task.agents[0].post("you", "PRIVATE prompt");
@@ -1322,8 +1322,8 @@ fn provider_choice_to_agent_question_while_models_is_open() -> Result<()> {
     a.ws.fixture = false;
     a.ws.root = temp.path().to_owned();
     let p = &mut a.cfg.providers[0];
-    p.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
-    *p = cdesk::engine::catalog(&a.ws.home, p)?;
+    p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
+    *p = hydradek::engine::catalog(&a.ws.home, p)?;
     ch(&mut a, 'n')?;
     a.insert("Evaluation");
     send(&mut a)?;
@@ -1472,12 +1472,12 @@ fn prepr_answers_followups_and_retries_only_missing_threads() -> Result<()> {
         a.ws.fixture = false;
         a.ws.root = temp.path().to_owned();
         let provider = &mut a.cfg.providers[0];
-        provider.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
+        provider.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
         provider.claude = claude;
         a.b.task_mut()
             .unwrap()
             .approved
-            .push(cdesk::secrets::key_id(provider));
+            .push(hydradek::secrets::key_id(provider));
         a.cfg.routes[3] = Model {
             provider: 0,
             name: if claude { "claude-mock" } else { "mock" }.into(),
@@ -1748,7 +1748,7 @@ fn layout_rendering_and_comments() -> Result<()> {
     a.key(KeyEvent::new(K::Char('r'), M::ALT))?;
     assert_eq!(a.screen, Screen::Review);
     for tx in a.live.values() {
-        let _ = tx.send(cdesk::engine::Control::Stop);
+        let _ = tx.send(hydradek::engine::Control::Stop);
     }
     Ok(())
 }
@@ -1825,7 +1825,7 @@ fn connection_shortcuts_match_the_active_provider() -> Result<()> {
     a.screen = Screen::Connections;
     assert!(!render(&a, 90, 24).contains("Set up or sign in"));
     let enabled = render(&a, 80, 24);
-    assert!(enabled.contains("Harness   Enabled   cdesk can choose this provider"));
+    assert!(enabled.contains("Harness   Enabled   Available for model routing"));
     assert!(enabled.contains("Disable for harness"));
     ch(&mut a, 'a')?;
     assert!(!a.cfg.providers[0].auto);
@@ -1987,7 +1987,7 @@ fn expansion_and_modes() {
 fn launch_folder_persists_its_own_board() -> Result<()> {
     use std::{env, path::PathBuf, process::Command};
     // Isolate the process working directory and private storage from other tests.
-    if env::var_os("CDESK_FOLDER_TEST").is_none() {
+    if env::var_os("HYDRADEK_FOLDER_TEST").is_none() {
         let temp = tempfile::tempdir()?;
         let launch = temp.path().join("repos with spaces");
         fs::create_dir(&launch)?;
@@ -1997,8 +1997,8 @@ fn launch_folder_persists_its_own_board() -> Result<()> {
                 "launch_folder_persists_its_own_board",
                 "--nocapture",
             ])
-            .env("CDESK_FOLDER_TEST", "1")
-            .env("CDESK_HOME", temp.path().join("state"))
+            .env("HYDRADEK_FOLDER_TEST", "1")
+            .env("HYDRADEK_HOME", temp.path().join("state"))
             .current_dir(launch)
             .status()?;
         assert!(result.success());
@@ -2009,7 +2009,7 @@ fn launch_folder_persists_its_own_board() -> Result<()> {
     let other = root.join("other");
     fs::create_dir_all(&home)?;
     fs::create_dir(&other)?;
-    let local = root.join(".cdesk-rust");
+    let local = root.join(".hydradek");
     let layout = local.join("workspace.json");
     let open = |path| App::new(Workspace::open(path)?);
     drop(fixture()?);
@@ -2024,7 +2024,7 @@ fn launch_folder_persists_its_own_board() -> Result<()> {
         assert_eq!(app.screen, Screen::Home);
         assert!(!app.ws.settings_path().exists());
         assert_eq!(app.ws.root, root);
-        assert!(layout.is_file() && !other.join(".cdesk-rust").exists());
+        assert!(layout.is_file() && !other.join(".hydradek").exists());
         assert_eq!(fs::read_to_string(local.join(".gitignore"))?.trim(), "*");
         assert!(open(Some(root.clone())).is_err());
         app.b.projects.push(Project {
@@ -2040,11 +2040,11 @@ fn launch_folder_persists_its_own_board() -> Result<()> {
     }
     let mut second = open(Some(other.clone()))?;
     assert!(second.b.projects.is_empty());
-    assert!(other.join(".cdesk-rust/workspace.json").is_file());
+    assert!(other.join(".hydradek/workspace.json").is_file());
     assert_eq!(second.screen, Screen::Setup);
     #[cfg(feature = "fixtures")]
     {
-        let cli = env!("CARGO_BIN_EXE_cdesk-fixture");
+        let cli = env!("CARGO_BIN_EXE_hydradek-fixture");
         key(&mut second, K::Home)?;
         key(&mut second, K::Down)?;
         second.setup.as_mut().unwrap().choices[1].edit(cli)?;
@@ -2055,7 +2055,7 @@ fn launch_folder_persists_its_own_board() -> Result<()> {
         assert_eq!(second.screen, Screen::Home);
         assert!(home.join("settings.json").is_file());
         assert!(!local.join("settings.json").exists());
-        assert!(!other.join(".cdesk-rust/settings.json").exists());
+        assert!(!other.join(".hydradek/settings.json").exists());
     }
     #[cfg(not(feature = "fixtures"))]
     key(&mut second, K::Esc)?;
@@ -2101,7 +2101,7 @@ fn workspace_menu_only_offers_templates() -> Result<()> {
     let view = render(&a, 108, 28);
     assert!(!view.contains("Open workspace folder"));
     assert!(!view.contains("Default workspace"));
-    assert_eq!(cdesk::app::SPACES.len(), 2);
+    assert_eq!(hydradek::app::SPACES.len(), 2);
     assert!(view.contains("> Save as template"));
     key(&mut a, K::Enter)?;
     assert_eq!(a.form.as_ref().unwrap().kind, FormKind::Template);
@@ -2229,7 +2229,7 @@ fn prepr_refresh_moves_inline_notes_then_marks_them_outdated() -> Result<()> {
 }
 #[test]
 fn prepr_freezes_two_worktrees_while_an_agent_keeps_working() -> Result<()> {
-    use cdesk::engine::Control;
+    use hydradek::engine::Control;
     let temp = tempfile::tempdir()?;
     let mut a = fixture()?;
     a.ws.fixture = false;
@@ -2446,8 +2446,8 @@ fn api_key_encryption() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let provider = Settings::default().providers[2].clone();
     let fake = "temporary fixture credential";
-    cdesk::secrets::store(temp.path(), &provider, fake)?;
-    assert_eq!(cdesk::secrets::load(temp.path(), &provider)?, fake);
+    hydradek::secrets::store(temp.path(), &provider, fake)?;
+    assert_eq!(hydradek::secrets::load(temp.path(), &provider)?, fake);
     for file in temp.path().read_dir()? {
         assert!(!fs::read_to_string(file?.path())?.contains(fake))
     }
@@ -2491,7 +2491,7 @@ fn context_tools_effort_and_reset() -> Result<()> {
         ..Default::default()
     };
     let temp = tempfile::tempdir()?;
-    let check = |p: &Provider| cdesk::engine::unavailable(p, &m, temp.path(), 12000, 100);
+    let check = |p: &Provider| hydradek::engine::unavailable(p, &m, temp.path(), 12000, 100);
     assert!(check(&p).is_none());
     let mut a = p.clone();
     a.contexts.insert("mock".into(), 2000);

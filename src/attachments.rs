@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use std::{borrow::Cow, fs::File, io::Read, path::Path};
 use tempfile::{NamedTempFile, TempPath};
 
-const FOLDER: &str = ".cdesk-attachments";
+const FOLDER: &str = ".hydradek-attachments";
 
 /// Only keep new copies after the message or review comment was accepted.
 /// A closed steering channel, invalid comment or failed batch rolls them back.

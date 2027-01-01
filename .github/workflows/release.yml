@@ -1,4 +1,4 @@
-name: Build cdesk release
+name: Build HydraDek release
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: cdesk-release-${{ github.ref }}
+  group: hydradek-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -35,7 +35,7 @@ jobs:
         id: source
         run: |
           version=$(cat packaging/rust-version)
-          rustup toolchain install "$version" --profile minimal
+          rustup toolchain install "$version" --profile minimal --component rust-docs
           export RUSTUP_TOOLCHAIN="$version"
           cargo fetch --locked
           python packaging/release.py prepare
@@ -73,15 +73,15 @@ jobs:
           VERSION: ${{ needs.source.outputs.version }}
         run: |
           version=$(cat packaging/rust-version)
-          rustup toolchain install "$version" --profile minimal
+          rustup toolchain install "$version" --profile minimal --component rust-docs
           echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
           echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
-          python packaging/release.py unpack "incoming/cdesk-$VERSION-source.tar.gz" "$RUNNER_TEMP/cdesk"
+          python packaging/release.py unpack "incoming/hydradek-$VERSION-source.tar.gz" "$RUNNER_TEMP/hydradek"
       - name: Build and inspect the Windows MSI
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Set-Location "$env:RUNNER_TEMP/cdesk/src"
+          Set-Location "$env:RUNNER_TEMP/hydradek/src"
           ./packaging/build-release.ps1 -OutDir "$env:GITHUB_WORKSPACE/dist"
       - name: Build and inspect the Debian package
         if: runner.os == 'Linux'
@@ -89,7 +89,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y musl-tools
           rustup target add x86_64-unknown-linux-musl
-          cd "$RUNNER_TEMP/cdesk/src"
+          cd "$RUNNER_TEMP/hydradek/src"
           bash packaging/build-release.sh "$GITHUB_WORKSPACE/dist"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -137,7 +137,7 @@ jobs:
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cdesk-${{ needs.source.outputs.version }}
+          name: hydradek-${{ needs.source.outputs.version }}
           path: dist/*
           compression-level: 0
           if-no-files-found: error
@@ -154,7 +154,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cdesk-${{ needs.source.outputs.version }}
+          name: hydradek-${{ needs.source.outputs.version }}
           path: dist
       - name: Create a new draft for the tested commit
         working-directory: dist
@@ -167,7 +167,7 @@ jobs:
           tag="v$VERSION"
           sha256sum -c SHA256SUMS
           test "$(find . -mindepth 1 | wc -l)" -eq 4
-          assets=("cdesk-$VERSION-x64.msi" "cdesk_${VERSION}-1_amd64.deb" "cdesk-$VERSION-source.tar.gz" SHA256SUMS)
+          assets=("hydradek-$VERSION-x64.msi" "hydradek_${VERSION}-1_amd64.deb" "hydradek-$VERSION-source.tar.gz" SHA256SUMS)
           for file in "${assets[@]}"; do test -s "$file"; done
           gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name' > ../existing-tags
           if grep -Fxq "$tag" ../existing-tags; then
@@ -191,7 +191,7 @@ jobs:
           - [Matching source and dependencies]($files/${assets[2]})
           - [SHA-256 checksums]($files/SHA256SUMS)
           EOF
-          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "cdesk $tag" \
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "HydraDek $tag" \
             --notes-file ../notes.md "${flags[@]}" "${assets[@]}"
           gh api --paginate "repos/$GH_REPO/releases" |
             jq --arg tag "$tag" '.[] | select(.tag_name == $tag)' > ../uploaded.json

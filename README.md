@@ -1,22 +1,22 @@
 <h1 align="center">
-  <img src="docs/images/cdesk.png" width="88" alt=""><br>
-  cdesk
+  <img src="docs/images/hydradek.png" width="112" alt="Three-headed HydraDek logo"><br>
+  HydraDek
 </h1>
 
 <p align="center">
-  <strong>A terminal harness for Codex and Claude Code</strong><br>
+  <strong>One terminal harness for Codex and Claude Code</strong><br>
   Use both on the same task with your existing subscriptions. Review changes across repos in one place.
 </p>
 
 <p align="center">
-  <a href="https://github.com/demo-kode/cdesk/releases">Downloads</a> ·
+  <a href="https://github.com/demo-kode/HydraDek/releases">Downloads</a> ·
   <a href="GETTING_STARTED.md">Install</a> ·
   <a href="GUIDE.md">User guide</a> ·
   <a href="harness.md">Model routing</a> ·
   <a href="GUIDE.md#build-and-verify">Build</a>
 </p>
 
-[![Task board with four projects, a lead agent, and three subtasks working on resumable uploads](docs/images/board.png)](docs/images/board.png)
+[![HydraDek task board with two tasks, a lead agent, and three subtasks working on resumable uploads](docs/images/board.png)](docs/images/board.png)
 
 ## One task, two repositories
 
@@ -41,13 +41,13 @@ Once the agents finish, press `Ctrl+S`. Edit the draft, then squash changes into
 You need Git and either [Codex](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/setup).
 
 - **Windows x64** — [Install the MSI](GETTING_STARTED.md#windows-x64).
-- **Debian or Ubuntu amd64** — [Set up the signed APT repository once](GETTING_STARTED.md#debian-or-ubuntu-amd64), then run `sudo apt-get install cdesk`.
+- **Debian or Ubuntu amd64** — [Set up the signed APT repository once](GETTING_STARTED.md#debian-or-ubuntu-amd64), then run `sudo apt-get install hydradek`.
 
 Open a terminal in a trusted folder containing your Git repositories.
 
 ~~~sh
 cd ~/repos
-cdesk
+hdek
 ~~~
 
 Choose your CLI and sign in if prompted. Press `n`, describe the task, and send with `Alt+Enter`. Launch from the same folder to resume.

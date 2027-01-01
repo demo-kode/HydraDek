@@ -93,7 +93,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let value_width = width.saturating_sub(11);
     if fields >= 1 {
         let (state, explanation) = if p.auto {
-            (fg(badge, MINT).bold(), "cdesk can choose this provider")
+            (fg(badge, MINT).bold(), "Available for model routing")
         } else {
             (
                 fg("Disabled", GREY).bold(),

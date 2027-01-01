@@ -1,8 +1,8 @@
-//! Only the cdesk fragment owns its appearance. Never replace the user's
+//! Only the HydraDek fragment owns its appearance. Never replace the user's
 //! Terminal settings just to switch fonts.
 use super::{LOCATIONS, PROFILE, masked, put};
 use anyhow::{Context, Result, ensure};
-use cdesk::appearance::{Appearance, Font};
+use hydradek::appearance::{Appearance, Font};
 use serde_json::Value;
 use std::{
     env, fs,
@@ -93,7 +93,7 @@ fn register_fonts(local: &Path) -> Result<()> {
         {
             continue;
         }
-        let path = dir.join(format!("cdesk-{filename}"));
+        let path = dir.join(format!("hydradek-{filename}"));
         put(&path, data, false)?;
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         // Both strings are NUL-terminated and remain alive through each call.
@@ -133,6 +133,7 @@ pub fn prepare() -> Result<()> {
 pub fn apply(prefs: Appearance, last: Option<Appearance>) -> Result<()> {
     let local = local()?;
     if last.is_none() {
+        super::install_icon(&local.join(PROFILE))?;
         register_fonts(&local)?;
     }
     update(&local, prefs)
@@ -146,12 +147,16 @@ fn update(local: &Path, prefs: Appearance) -> Result<()> {
     };
     let original = old
         .as_deref()
-        .unwrap_or(include_str!("../../windows/cdesk.json"));
+        .unwrap_or(include_str!("../../windows/hydradek.json"));
     let mut fragment: Value = serde_json::from_str(&masked(original)?)?;
     let profile = fragment["profiles"]
         .as_array_mut()
-        .and_then(|profiles| profiles.iter_mut().find(|p| p["name"] == "cdesk-contrast"))
-        .context("Missing cdesk-contrast profile")?;
+        .and_then(|profiles| {
+            profiles
+                .iter_mut()
+                .find(|p| p["name"] == "HydraDek-contrast")
+        })
+        .context("Missing HydraDek-contrast profile")?;
     let before = profile.clone();
     ensure!(
         profile["font"].is_null() || profile["font"].is_object(),
@@ -205,7 +210,7 @@ fn update(local: &Path, prefs: Appearance) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cdesk::appearance::Scheme;
+    use hydradek::appearance::Scheme;
     #[test]
     fn update_is_scoped_and_preserves_terminal_settings() -> Result<()> {
         let tmp = tempfile::tempdir()?;

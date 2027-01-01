@@ -34,7 +34,7 @@ jobs:
         shell: pwsh
         run: |
           $msi = (Get-Item ./*.msi).FullName
-          if (Get-Command cdesk -ErrorAction SilentlyContinue) {throw 'Not clean'}
+          if (Get-Command hdek -ErrorAction SilentlyContinue) {throw 'Not clean'}
           $old = [Environment]::GetEnvironmentVariable('Path','User')
           $old | Set-Content -LiteralPath "$env:RUNNER_TEMP\oldpath.txt"
           $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart /L*v `"$env:RUNNER_TEMP\msi.log`"" -WindowStyle Hidden -Wait -PassThru
@@ -44,20 +44,20 @@ jobs:
           }
           $userPath = [Environment]::GetEnvironmentVariable('Path','User')
           $env:Path += ";$userPath"
-          $exe = (Get-Command cdesk.exe).Source
-          if ($exe -ne "$env:LOCALAPPDATA\Programs\cdesk\cdesk.exe") {throw "Unexpected PATH $exe"}
+          $exe = (Get-Command hdek).Source
+          if ($exe -ne "$env:LOCALAPPDATA\Programs\HydraDek\hdek.exe") {throw "Unexpected PATH $exe"}
           (Split-Path $exe) >> $env:GITHUB_PATH
-          cdesk --version
+          hdek --version
       - name: Linux install with APT
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          if command -v cdesk; then exit 1; fi
+          if command -v hdek; then exit 1; fi
           deb=(./*.deb)
           sudo apt-get -y --no-install-recommends install "$deb"
-          test "$(command -v cdesk)" = /usr/bin/cdesk
-          cdesk --version
-          if env -u DISPLAY -u WAYLAND_DISPLAY cdesk-setup --check > "$RUNNER_TEMP/check" 2>&1; then exit 1; fi
+          test "$(command -v hdek)" = /usr/bin/hdek
+          hdek --version
+          if env -u DISPLAY -u WAYLAND_DISPLAY hdek-setup --check > "$RUNNER_TEMP/check" 2>&1; then exit 1; fi
           grep -F 'GNOME desktop session' "$RUNNER_TEMP/check"
       - name: Interactive first launch
         shell: bash
@@ -85,20 +85,20 @@ jobs:
         shell: pwsh
         run: |
           $msi = (Get-Item ./*.msi).FullName
-          if (!(Test-Path "$env:LOCALAPPDATA\Programs\cdesk\cdesk.exe")) {throw 'Install missing'}
+          if (!(Test-Path "$env:LOCALAPPDATA\Programs\HydraDek\hdek.exe")) {throw 'Install missing'}
           $p = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -WindowStyle Hidden -Wait -PassThru
           if ($p.ExitCode) {throw "Uninstall code $($p.ExitCode)"}
-          if (Test-Path "$env:LOCALAPPDATA\Programs\cdesk\cdesk.exe") {throw 'Executable still installed'}
+          if (Test-Path "$env:LOCALAPPDATA\Programs\HydraDek\hdek.exe") {throw 'Executable still installed'}
           $before = [string](Get-Content "$env:RUNNER_TEMP\oldpath.txt")
           $after = [string][Environment]::GetEnvironmentVariable('Path','User')
           if ($after.TrimEnd(';') -ne $before.TrimEnd(';')) {throw 'PATH did not revert'}
       - name: Linux purge
         if: always() && runner.os == 'Linux'
         run: |
-          sudo apt-get purge -y cdesk
-          test ! -e /usr/bin/cdesk
-          test ! -e /usr/bin/cdesk-setup
-          test ! -e /usr/bin/cdesk-voice
+          sudo apt-get purge -y hydradek
+          test ! -e /usr/bin/hdek
+          test ! -e /usr/bin/hdek-setup
+          test ! -e /usr/bin/hdek-voice
   debian:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -115,12 +115,12 @@ jobs:
         run: |
           set -euo pipefail
           export DEBIAN_FRONTEND=noninteractive
-          if command -v cdesk; then exit 1; fi
+          if command -v hdek; then exit 1; fi
           deb=(./*.deb)
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends "$deb"
           git --version
-          cdesk --version
+          hdek --version
           apt-get install -y -qq --no-install-recommends python3-pyte dbus-x11 xclip xvfb xauth gnome-terminal libglib2.0-bin dconf-gsettings-backend
           useradd -m -s /bin/bash tester
           cp tests/acceptance/*.py tests/acceptance/desktop.sh /home/tester/
@@ -129,5 +129,5 @@ jobs:
           runuser -u tester -- python3 -u workflow_test.py codex
           runuser -u tester -- python3 -u workflow_test.py claude
           runuser -u tester -- dbus-run-session -- xvfb-run -a bash desktop.sh
-          apt-get purge -y cdesk
-          test ! -e /usr/bin/cdesk
+          apt-get purge -y hydradek
+          test ! -e /usr/bin/hdek

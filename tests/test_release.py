@@ -81,12 +81,12 @@ class ReleaseTests(unittest.TestCase):
         deb = build.deb(
             SimpleNamespace(out=self.path),
             {
-                "usr/bin/cdesk-setup": sample,
-                "usr/bin/cdesk-gnome": sample,
-                "usr/share/doc/cdesk/GUIDE.md": sample,
+                "usr/bin/hdek-setup": sample,
+                "usr/bin/hdek-gnome": sample,
+                "usr/share/doc/hydradek/GUIDE.md": sample,
             },
         )
         self.assertEqual(
             dict(check_release.deb_files(deb)),
-            {"cdesk-setup": b"example", "cdesk-gnome": b"example", "GUIDE.md": b"example"},
+            {"hdek-setup": b"example", "hdek-gnome": b"example", "GUIDE.md": b"example"},
         )

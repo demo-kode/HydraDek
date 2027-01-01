@@ -1,12 +1,12 @@
 #![cfg(feature = "fixtures")]
 use anyhow::Result;
-use cdesk::{
+use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
+use hydradek::{
     app::{App, External, Screen},
     data::{Settings, Workspace, save},
     setup::{self, Stage},
     ui,
 };
-use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
 use ratatui::{Terminal, backend::TestBackend};
 use std::{
     fs, thread,
@@ -46,7 +46,7 @@ fn set_path(app: &mut App, path: &str) -> Result<()> {
     app.insert(path);
     key(app, K::Enter)
 }
-const CLI: &str = env!("CARGO_BIN_EXE_cdesk-fixture");
+const CLI: &str = env!("CARGO_BIN_EXE_hydradek-fixture");
 
 #[test]
 fn grouped_picker_refresh_targets_the_highlight_and_preserves_other_groups() -> Result<()> {
@@ -157,7 +157,7 @@ fn missing_cli_then_check_and_save_only_on_confirmation() -> Result<()> {
     for text in ["Codex", "Claude Code", "Agent setup", "Edit path", "Later"] {
         assert!(screen.contains(text), "{text} - {screen}");
     }
-    set_path(&mut app, "cdesk-missing-cli-for-test")?;
+    set_path(&mut app, "hydradek-missing-cli-for-test")?;
     key(&mut app, K::Enter)?;
     assert!(view(&app, 52, 14).contains("developers.openai.com/codex/cli/"));
     assert_eq!(app.background, 0);

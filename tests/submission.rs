@@ -1,12 +1,12 @@
 use anyhow::Result;
-use cdesk::{
+use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
+use hydradek::{
     app::{App, Screen},
     data::*,
     submission::Stage,
     ui,
     vcs::{self, Repo, git},
 };
-use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
 use ratatui::{Terminal, backend::TestBackend};
 use std::{
     fs, thread,
@@ -285,7 +285,7 @@ fn squash_only_reviewed_task_branches_and_keep_original_commits() -> Result<()> 
             &repos[0].path,
             &[
                 "rev-parse",
-                &format!("refs/cdesk/before-submit/{}/{old}", repos[0].branch)
+                &format!("refs/hydradek/before-submit/{}/{old}", repos[0].branch)
             ]
         )?,
         old
@@ -323,7 +323,7 @@ fn preserve_staged_only_content_when_the_same_file_has_working_edits() -> Result
 #[test]
 fn push_to_local_bare_origin_only_on_reconfirmed_snapshot() -> Result<()> {
     let (mut a, repos) = setup(&["web"])?;
-    // Windows sandbox TEMP paths can contain '#' which cdesk forbids in push URLs.
+    // Windows sandbox TEMP paths can contain '#' which HydraDek forbids in push URLs.
     let local = tempfile::tempdir_in(std::env::current_dir()?)?;
     let remote = local.path().join("bare origin.git");
     git(local.path(), &["init", "--bare", "bare origin.git"])?;
@@ -394,7 +394,7 @@ fn saved_review_model_drafts_without_task_approval_and_preserves_edits() -> Resu
     for claude in [true, false] {
         let (mut a, _) = setup(&["web"])?;
         let p = &mut a.cfg.providers[1];
-        p.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
+        p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
         p.claude = claude;
         p.auto = false;
         p.url.clear();
@@ -439,7 +439,7 @@ fn draft_distinguishes_overrides_from_a_discovered_default() -> Result<()> {
     let (mut a, repos) = setup(&["web"])?;
     let head = git(&repos[0].path, &["rev-parse", "HEAD"])?;
     let p = &mut a.cfg.providers[0];
-    p.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
+    p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
     p.preferred_model = "mock".into();
     p.preferred_efforts.insert("mock".into(), "high".into());
     let selected = p.resolve(&a.cfg.routes[3]);

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use cdesk::{app::App, clipboard::Paste, data::*, ui};
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
+use hydradek::{app::App, clipboard::Paste, data::*, ui};
 use ratatui::{Terminal, backend::TestBackend};
 use std::fs;
 
@@ -20,7 +20,7 @@ fn fixture() -> Result<App> {
 fn shared(a: &App) -> std::path::PathBuf {
     a.ws.task_dir(&a.b.task().unwrap().uid)
         .join("work")
-        .join(".cdesk-attachments")
+        .join(".hydradek-attachments")
 }
 fn paste_example(a: &mut App) -> Result<()> {
     a.paste(Paste::Text("  check\r\n\timage ".into()))?;
@@ -168,7 +168,7 @@ fn closed_steering_channel_leaves_the_attachment_in_the_draft_only() -> Result<(
 
 #[test]
 fn reopened_task_recovers_only_its_own_sent_files_from_history() -> Result<()> {
-    use cdesk::clipboard::stage_attachments;
+    use hydradek::clipboard::stage_attachments;
     let mut a = fixture()?;
     let files = stage_attachments(
         &a.ws.home,
@@ -218,7 +218,7 @@ fn reopened_task_recovers_only_its_own_sent_files_from_history() -> Result<()> {
 }
 #[test]
 fn images_in_tasks_reviews_and_free_form_replies() -> Result<()> {
-    use cdesk::{
+    use hydradek::{
         app::{Choice, Decision},
         request::Request,
     };
@@ -416,13 +416,13 @@ fn exercise_provider(claude: bool, steer: bool) -> Result<()> {
     a.ws.fixture = false;
     a.ws.root = root.path().to_owned();
     let p = &mut a.cfg.providers[0];
-    p.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
+    p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
     p.claude = claude;
     p.reset_catalog();
     a.b.task_mut()
         .unwrap()
         .approved
-        .push(cdesk::secrets::key_id(p));
+        .push(hydradek::secrets::key_id(p));
     let started = Instant::now();
     let wait = |a: &mut App, reading: bool| {
         while !a.live.is_empty() {
@@ -452,7 +452,7 @@ fn exercise_provider(claude: bool, steer: bool) -> Result<()> {
         key(&mut a, K::Down)?;
         assert_eq!(
             a.b.agent().unwrap().specialty,
-            Some(cdesk::data::Specialty::Monitor)
+            Some(hydradek::data::Specialty::Monitor)
         );
         wait(&mut a, true);
         assert!(!a.live.is_empty());

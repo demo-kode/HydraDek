@@ -13,7 +13,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 const KEYS: [&str; 2] = ["ctrl+v", "alt+enter"];
-const PROFILE: &str = "Microsoft/Windows Terminal/Fragments/cdesk/cdesk.json";
+const PROFILE: &str = "Microsoft/Windows Terminal/Fragments/hydradek/hydradek.json";
 const LOCATIONS: [&str; 4] = [
     "Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json",
     "Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json",
@@ -166,6 +166,14 @@ fn configure(original: &str) -> Result<String> {
     Ok(result)
 }
 
+fn install_icon(profile: &Path) -> Result<()> {
+    put(
+        &profile.with_extension("png"),
+        include_bytes!("../windows/hydradek.png"),
+        false,
+    )
+}
+
 fn put(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
     ensure!(
         !path.is_symlink(),
@@ -219,7 +227,7 @@ fn terminal(local: &Path, check: bool) -> Result<()> {
         ensure!(
             fragment["profiles"]
                 .as_array()
-                .is_some_and(|a| a.iter().any(|v| v["name"] == "cdesk-contrast")),
+                .is_some_and(|a| a.iter().any(|v| v["name"] == "HydraDek-contrast")),
             "An unrelated fragment occupies {}",
             profile.display()
         );
@@ -227,16 +235,19 @@ fn terminal(local: &Path, check: bool) -> Result<()> {
     if check {
         ensure!(
             old.as_ref() == Some(&new) && profile.is_file(),
-            "Run cdesk --setup-terminal to set up the cdesk profile and shortcuts"
+            "Run hdek --setup-terminal to set up the HydraDek profile and shortcuts"
         );
     } else {
+        install_icon(&profile)?;
         if !profile.exists() {
-            put(&profile, include_bytes!("../windows/cdesk.json"), false)?;
+            put(&profile, include_bytes!("../windows/hydradek.json"), false)?;
         }
         if let Some(old) = old {
             if old != new {
-                let backup = path
-                    .with_file_name(format!("settings.json.cdesk-{}.bak", uuid::Uuid::new_v4()));
+                let backup = path.with_file_name(format!(
+                    "settings.json.hydradek-{}.bak",
+                    uuid::Uuid::new_v4()
+                ));
                 put(&backup, old.as_bytes(), false)?;
                 println!("Original settings saved at {}", backup.display());
                 ensure!(
@@ -250,10 +261,10 @@ fn terminal(local: &Path, check: bool) -> Result<()> {
         }
         ensure!(
             fs::read_to_string(path)? == new,
-            "Windows Terminal settings changed. Run cdesk --check-terminal."
+            "Windows Terminal settings changed. Run hdek --check-terminal."
         );
     }
-    println!("cdesk-contrast ready. Ctrl+V and Alt+Enter pass through in all profiles.");
+    println!("HydraDek-contrast ready. Ctrl+V and Alt+Enter pass through in all profiles.");
     Ok(())
 }
 

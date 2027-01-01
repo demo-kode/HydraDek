@@ -21,10 +21,18 @@ DOCS = ["GUIDE.md", "GETTING_STARTED.md", "harness.md", "THIRD-PARTY.txt",
 HOME = re.compile(rb"(?i)(?:[a-z]:[\\/]users[\\/]|/(?:users|home)/)[^\\/\0\r\n]{1,80}[\\/]")
 
 
+def runtime_docs():
+    sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+    rust = sysroot / "share/doc/rust/COPYRIGHT-library.html"
+    if not rust.is_file() or b"Copyright notices for The Rust Standard Library" not in rust.read_bytes():
+        raise ValueError("Install the release Rust toolchain with its standard library notices")
+    return {"RUNTIME-NOTICES.txt": ROOT / "packaging/RUNTIME-NOTICES.txt", rust.name: rust}
+
+
 def files(args):
     windows = args.kind == "msi"
-    app = "cdesk.exe" if windows else "cdesk"
-    voice = "cdesk-voice.exe" if windows else "cdesk-voice"
+    app = "hdek.exe" if windows else "hdek"
+    voice = "hdek-voice.exe" if windows else "hdek-voice"
     header = b"MZ" if windows else b"\x7fELF"
     for path in (args.app, args.voice):
         data = path.read_bytes()
@@ -33,6 +41,7 @@ def files(args):
         if HOME.search(data) or HOME.search(data.replace(b"\0", b"")):
             raise ValueError(f"Personal build paths found in {path.name}")
     docs = {name: ROOT / name for name in DOCS}
+    docs.update(runtime_docs())
     docs["PACKAGING.md"] = ROOT / "PACKAGING.md"
     docs["copyright"] = ROOT / "packaging/copyright"
     for name in ("LICENSE", "LICENSE.md", "LICENSE.txt", "TERMS.md", "TERMS.txt"):
@@ -41,15 +50,15 @@ def files(args):
     for path in sorted((ROOT / "fonts").glob("*-OFL.txt")):
         docs[path.name] = path
     if windows:
-        return {app: args.app, voice: args.voice, "cdesk.cmd": ROOT / "windows/cdesk.cmd", **docs}
+        return {app: args.app, voice: args.voice, "hdek.cmd": ROOT / "windows/hdek.cmd", **docs}
     payload = {"usr/bin/" + app: args.app, "usr/bin/" + voice: args.voice,
-               "usr/bin/cdesk-setup": ROOT / "install.sh",
-               "usr/bin/cdesk-gnome": ROOT / "packaging/cdesk-gnome"}
+               "usr/bin/hdek-setup": ROOT / "install.sh",
+               "usr/bin/hdek-gnome": ROOT / "packaging/hdek-gnome"}
     for path in sorted((ROOT / "fonts").iterdir()):
         if path.suffix in (".ttf", ".otf"):
             payload["usr/share/fonts/" + ("truetype" if path.suffix == ".ttf" else "opentype")
-                    + "/cdesk/" + path.name] = path
-    payload.update({"usr/share/doc/cdesk/" + name: path for name, path in docs.items()})
+                    + "/hydradek/" + path.name] = path
+    payload.update({"usr/share/doc/hydradek/" + name: path for name, path in docs.items()})
     return payload
 
 
@@ -60,21 +69,22 @@ def msi(args, payload):
     if major > 255 or minor > 255 or patch > 64 or alpha > 999 or (match[4] and alpha == 999):
         raise ValueError("Version exceeds the MSI upgrade scheme")
     version = f"{major}.{minor}.{patch * 1000 + alpha}"
-    out = args.out / f"cdesk-{VERSION}-x64.msi"
+    out = args.out / f"hydradek-{VERSION}-x64.msi"
     with tempfile.TemporaryDirectory() as tmp:
         doc = ET.Element("Wix", xmlns="http://wixtoolset.org/schemas/v4/wxs")
         group = ET.SubElement(ET.SubElement(doc, "Fragment"), "ComponentGroup",
                               Id="Payload", Directory="INSTALLDIR")
         for name, source in payload.items():
             ident = "File_" + re.sub("[^a-zA-Z0-9_]", "_", name)
-            guid = str(uuid.uuid5(uuid.NAMESPACE_URL, "urn:cdesk:win64:" + name))
+            guid = str(uuid.uuid5(uuid.NAMESPACE_URL, "urn:hydradek:win64:" + name))
             component = ET.SubElement(group, "Component", Id=ident, Guid=guid)
             ET.SubElement(component, "File", Source=str(source.resolve()), Name=name)
-            ET.SubElement(component, "RegistryValue", Root="HKCU", Key=r"Software\cdesk\Installer",
+            ET.SubElement(component, "RegistryValue", Root="HKCU", Key=r"Software\HydraDek\Installer",
                           Name=name, Type="integer", Value="1", KeyPath="yes")
         source = Path(tmp) / "payload.wxs"
         ET.ElementTree(doc).write(source, encoding="utf-8", xml_declaration=True)
         subprocess.run([args.wix, "build", "-arch", "x64", "-d", "ProductVersion=" + version,
+                        "-d", "IconPath=" + str(ROOT / "windows/hydradek.ico"),
                         "-pdbtype", "none", "-intermediateFolder", tmp,
                         ROOT / "packaging/windows.wxs", source, "-out", out], check=True)
     return out
@@ -104,14 +114,14 @@ def tar(files):
 
 def deb(args, payload):
     version = VERSION.replace("-", "~") + "-1"
-    out = args.out / f"cdesk_{version}_amd64.deb"
+    out = args.out / f"hydradek_{version}_amd64.deb"
     data = {key: path.read_bytes() for key, path in payload.items()}
-    for name in ("usr/bin/cdesk-setup", "usr/bin/cdesk-gnome"):
+    for name in ("usr/bin/hdek-setup", "usr/bin/hdek-gnome"):
         data[name] = data[name].replace(b"\r\n", b"\n")
-    maintainer = os.getenv("CDESK_MAINTAINER", "demo-kode <demo-kode@users.noreply.github.com>")
+    maintainer = os.getenv("HYDRADEK_MAINTAINER", "demo-kode <demo-kode@users.noreply.github.com>")
     if "\n" in maintainer or "\r" in maintainer:
         raise ValueError("Invalid maintainer")
-    control = f"""Package: cdesk
+    control = f"""Package: hydradek
 Version: {version}
 Section: devel
 Priority: optional

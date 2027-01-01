@@ -22,9 +22,9 @@ def result(prompt):
         return json.dumps(
             {"changes": [{"repo": "hello", "part": "edit greeting", "bullets": ["Edit greeting"]}]}
         )
-    assert "clean room" in prompt and "CDESK_PLAN" in os.environ
-    assert Path(os.environ["CDESK_PLAN"]).parent.resolve() == Path.cwd().resolve()
-    (catalog,) = Path(os.environ["CDESK_PLAN"]).parent.parent.glob("catalog-*.json")
+    assert "clean room" in prompt and "HYDRADEK_PLAN" in os.environ
+    assert Path(os.environ["HYDRADEK_PLAN"]).parent.resolve() == Path.cwd().resolve()
+    (catalog,) = Path(os.environ["HYDRADEK_PLAN"]).parent.parent.glob("catalog-*.json")
     assert catalog.name in " ".join(args) and "_repo_tools" in " ".join(args)
     events = [
         {
@@ -56,7 +56,7 @@ def result(prompt):
     assert json.loads(responses[2]["result"]["content"][0]["text"]) == ["hello"]
     edit = Path("hello/README.md")
     assert edit.read_text() == "Initial line\n"
-    edit.write_text("Hello from cdesk\n")
+    edit.write_text("Hello from hydradek\n")
     return "WORKTREE READY"
 
 

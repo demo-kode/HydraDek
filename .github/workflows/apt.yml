@@ -1,15 +1,15 @@
-name: Publish cdesk APT channel
+name: Publish HydraDek APT channel
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Published release tag, such as v0.21.0-alpha.62
+        description: Published release tag, such as v0.21.0-alpha.63
         required: true
         type: string
 permissions:
   contents: read
 concurrency:
-  group: cdesk-pages
+  group: hydradek-pages
   cancel-in-progress: false
 jobs:
   sign:
@@ -41,17 +41,17 @@ jobs:
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$ ]]
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false
           mkdir incoming
-          gh release download "$TAG" --dir incoming --pattern 'cdesk_*_amd64.deb' \
-            --pattern "cdesk-${TAG#v}-source.tar.gz" --pattern SHA256SUMS
+          gh release download "$TAG" --dir incoming --pattern 'hydradek_*_amd64.deb' \
+            --pattern "hydradek-${TAG#v}-source.tar.gz" --pattern SHA256SUMS
           cd incoming
-          test -s "cdesk-${TAG#v}-source.tar.gz"
-          packages=(cdesk_*_amd64.deb)
+          test -s "hydradek-${TAG#v}-source.tar.gz"
+          packages=(hydradek_*_amd64.deb)
           test "${#packages[@]}" = 1
           version=${TAG#v}
           expected="$(printf '%s' "$version" | tr '-' '~')-1"
-          test "${packages[0]}" = "cdesk_${version}-1_amd64.deb"
+          test "${packages[0]}" = "hydradek_${version}-1_amd64.deb"
           test "$(dpkg-deb -f "${packages[0]}" Version)" = "$expected"
-          sha256sum "${packages[0]}" "cdesk-$version-source.tar.gz" | while read -r hash file; do
+          sha256sum "${packages[0]}" "hydradek-$version-source.tar.gz" | while read -r hash file; do
             grep -Fx "$hash  $file" SHA256SUMS
           done
           sudo apt-get update
@@ -71,14 +71,14 @@ jobs:
           gpg --batch --with-colons --list-secret-keys "$FINGERPRINT" |
             awk -F: '$1=="sec" && $15=="#" {stub++} $1=="ssb" && $15=="+" {subkey++}
                      END {exit !(stub==1 && subkey==1)}'
-          source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/cdesk-${TAG#v}-source.tar.gz"
-          bash packaging/apt.sh incoming/cdesk_*_amd64.deb "$PAGES_URL" "$source_url" "$FINGERPRINT" site
+          source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/hydradek-${TAG#v}-source.tar.gz"
+          bash packaging/apt.sh incoming/hydradek_*_amd64.deb "$PAGES_URL" "$source_url" "$FINGERPRINT" site
       - name: Verify the signed channel and package before publication
         id: verify
         run: |
           set -euo pipefail
           bash tests/apt.sh site
-          echo "keyring=$(sha256sum site/cdesk-archive-keyring.deb | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "keyring=$(sha256sum site/hydradek-archive-keyring.deb | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "package=$(sha256sum incoming/*.deb | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           cat site/SHA256SUMS
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
@@ -119,24 +119,24 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          if command -v cdesk; then exit 1; fi
+          if command -v hdek; then exit 1; fi
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends ca-certificates curl
-          curl --retry 6 --retry-all-errors -fsSL "${BASE%/}/cdesk-archive-keyring.deb" -o setup.deb
+          curl --retry 6 --retry-all-errors -fsSL "${BASE%/}/hydradek-archive-keyring.deb" -o setup.deb
           echo "$KEYRING_SHA  setup.deb" | sha256sum -c -
           apt-get install -y ./setup.deb
-          grep -Fx "URIs: ${BASE%/}" /etc/apt/sources.list.d/cdesk.sources
-          grep -Fx 'Signed-By: /usr/share/keyrings/cdesk.gpg' /etc/apt/sources.list.d/cdesk.sources
+          grep -Fx "URIs: ${BASE%/}" /etc/apt/sources.list.d/hydradek.sources
+          grep -Fx 'Signed-By: /usr/share/keyrings/hydradek.gpg' /etc/apt/sources.list.d/hydradek.sources
           apt-get update -o APT::Update::Error-Mode=any
-          apt-cache policy cdesk
-          apt-get download cdesk
-          echo "$PACKAGE_SHA  $(echo cdesk_*_amd64.deb)" | sha256sum -c -
-          apt-get install -y --no-install-recommends cdesk
+          apt-cache policy hydradek
+          apt-get download hydradek
+          echo "$PACKAGE_SHA  $(echo hydradek_*_amd64.deb)" | sha256sum -c -
+          apt-get install -y --no-install-recommends hydradek
           expected=$(printf '%s' "${TAG#v}" | tr '-' '~')
-          test "$(dpkg-query -W -f='${Version}' cdesk)" = "$expected-1"
-          cdesk --version
+          test "$(dpkg-query -W -f='${Version}' hydradek)" = "$expected-1"
+          hdek --version
           git --version
-          apt-get purge -y cdesk cdesk-archive-keyring
-          test ! -e /etc/apt/sources.list.d/cdesk.sources
-          test ! -e /usr/share/keyrings/cdesk.gpg
-          test ! -e /etc/apt/preferences.d/cdesk
+          apt-get purge -y hydradek hydradek-archive-keyring
+          test ! -e /etc/apt/sources.list.d/hydradek.sources
+          test ! -e /usr/share/keyrings/hydradek.gpg
+          test ! -e /etc/apt/preferences.d/hydradek

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -20,8 +21,9 @@ def source(out, whisper):
     pin = re.search(r"SHA256=([0-9a-f]{64})", (ROOT / "voice/CMakeLists.txt").read_text())[1]
     if hashlib.sha256(whisper.read_bytes()).hexdigest() != pin:
         raise SystemExit("Unexpected whisper.cpp archive")
+    subprocess.run([sys.executable, ROOT / "scripts/audit_notices.py", "--voice", whisper], check=True)
     out.mkdir(parents=True, exist_ok=True)
-    name = f"cdesk-{version}-source"
+    name = f"hydradek-{version}-source"
     path = out / (name + ".tar.gz")
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         root = Path(tmp) / name

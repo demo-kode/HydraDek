@@ -5,12 +5,12 @@ umask 077
 command_name=${0##*/}
 base=$(cd -- "$(dirname -- "$0")" && pwd)
 bin=$HOME/.local/bin
-state=${XDG_STATE_HOME:-$HOME/.local/state}/cdesk-rust
+state=${XDG_STATE_HOME:-$HOME/.local/state}/hydradek
 keys=org.gnome.Terminal.Legacy.Keybindings:/org/gnome/terminal/legacy/keybindings/
 profiles=org.gnome.Terminal.ProfilesList
 uuid=0daae87f-8dac-44ca-a0d3-4602b5214c8d
 profile=org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$uuid/
-fail() { printf 'cdesk: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'hdek: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 set_key() {
     gsettings set "$keys" "$1" "$2"
@@ -34,10 +34,10 @@ case ${1:-} in
     *) fail "Usage: $command_name [--check | --restore-keys PATH_TO_BACKUP]" ;;
 esac
 
-source_bin=$base/cdesk
-[[ -x $source_bin ]] || source_bin=${CARGO_TARGET_DIR:-$base/target}/release/cdesk
+source_bin=$base/hdek
+[[ -x $source_bin ]] || source_bin=${CARGO_TARGET_DIR:-$base/target}/release/hdek
 if ! $check; then
-    [[ -x $source_bin ]] || fail 'Install cdesk or build the release first.'
+    [[ -x $source_bin ]] || fail 'Install HydraDek or build the release first.'
     "$source_bin" --version
 fi
 
@@ -124,9 +124,9 @@ if have gnome-terminal || [[ -n ${GNOME_TERMINAL_SCREEN:-} ]]; then
     done <<< "$bindings"
 
     if [[ $list != *"'$uuid'"* ]]; then
-        if $check; then fail "Missing cdesk-contrast profile. Run $command_name."; fi
+        if $check; then fail "Missing HydraDek-contrast profile. Run $command_name."; fi
         # Set profile values before making it visible. Never change the default.
-        gsettings set "$profile" visible-name "'cdesk-contrast'"
+        gsettings set "$profile" visible-name "'HydraDek-contrast'"
         gsettings set "$profile" use-system-font false
         gsettings set "$profile" font "'Departure Mono 14'"
         gsettings set "$profile" cursor-shape "'block'"
@@ -145,22 +145,22 @@ if have gnome-terminal || [[ -n ${GNOME_TERMINAL_SCREEN:-} ]]; then
 elif have kgx; then
     echo 'GNOME Console uses compatible shortcuts. Keeping its existing appearance.'
 else
-    fail 'Cannot identify GNOME Terminal or GNOME Console. You can still start cdesk in the current terminal.'
+    fail 'Cannot identify GNOME Terminal or GNOME Console. You can still start hdek in the current terminal.'
 fi
 # APT owns the installed files and fonts. Only configure this desktop user.
-if $check || [[ $command_name == cdesk-setup ]]; then exit 0; fi
+if $check || [[ $command_name == hdek-setup ]]; then exit 0; fi
 
 mkdir -p "$bin"
 if [[ -d $base/fonts ]]; then
-    font_dir=${XDG_DATA_HOME:-$HOME/.local/share}/fonts/cdesk
+    font_dir=${XDG_DATA_HOME:-$HOME/.local/share}/fonts/hydradek
     mkdir -p "$font_dir"
     cp -- "$base"/fonts/* "$font_dir/"
     if have fc-cache; then fc-cache "$font_dir"; fi
 fi
 # Stage in the destination directory so upgrades work while a board is open.
-stage=$(mktemp -d "$bin/.cdesk-install.XXXXXXXX")
+stage=$(mktemp -d "$bin/.hydradek-install.XXXXXXXX")
 cleanup() {
-    rm -f -- "$stage/cdesk" "$stage/cdesk-gnome" "$stage/cdesk-voice"
+    rm -f -- "$stage/hdek" "$stage/hdek-gnome" "$stage/hdek-voice"
     rmdir -- "$stage"
 }
 trap cleanup EXIT
@@ -171,20 +171,20 @@ publish() {
     chmod 755 "$stage/$name"
     mv --backup=numbered -T -- "$stage/$name" "$bin/$name"
 }
-cp -- "$source_bin" "$stage/cdesk"
-publish cdesk
-if [[ -f $(dirname -- "$source_bin")/cdesk-voice ]]; then
-    cp -- "$(dirname -- "$source_bin")/cdesk-voice" "$stage/cdesk-voice"
-    publish cdesk-voice
+cp -- "$source_bin" "$stage/hdek"
+publish hdek
+if [[ -f $(dirname -- "$source_bin")/hdek-voice ]]; then
+    cp -- "$(dirname -- "$source_bin")/hdek-voice" "$stage/hdek-voice"
+    publish hdek-voice
 fi
 if $terminal; then
-    cat > "$stage/cdesk-gnome" <<'LAUNCH'
+    cat > "$stage/hdek-gnome" <<'LAUNCH'
 #!/bin/sh
-exec gnome-terminal --profile=cdesk-contrast --maximize --working-directory="$PWD" -- env CDESK_GNOME_PROFILE=1 "$HOME/.local/bin/cdesk" "$@"
+exec gnome-terminal --profile=HydraDek-contrast --maximize --working-directory="$PWD" -- env HYDRADEK_GNOME_PROFILE=1 "$HOME/.local/bin/hdek" "$@"
 LAUNCH
-    publish cdesk-gnome
-    echo "Use $bin/cdesk-gnome for the dedicated profile."
+    publish hdek-gnome
+    echo "Use $bin/hdek-gnome for the dedicated profile."
 fi
-echo "Installed $bin/cdesk."
-echo 'From your work folder, run ~/.local/bin/cdesk and choose Codex or Claude Code.'
+echo "Installed $bin/hdek."
+echo 'From your work folder, run ~/.local/bin/hdek and choose Codex or Claude Code.'
 echo 'Your CLI settings are shared across workspaces.'

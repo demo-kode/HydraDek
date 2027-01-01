@@ -1,4 +1,4 @@
-"""Black-box acceptance test. Run only with an empty disposable cdesk profile."""
+"""Black-box acceptance test. Run only with an empty disposable hydradek profile."""
 
 import os
 import sys
@@ -213,18 +213,18 @@ def prepare(base):
 
 
 if __name__ == "__main__":
-    app = shutil.which("cdesk")
+    app = shutil.which("hdek")
     assert app
     print("Command resolved to", app, flush=True)
     assert (
         subprocess.check_output([app, "--version"], text=True).strip()
-        == f"cdesk {sys.argv[1]} (Rust)"
+        == f"HydraDek {sys.argv[1]} (Rust)"
     )
     state = (
         Path(os.environ["LOCALAPPDATA"] if WIN else os.path.expanduser("~/.local/state"))
-        / "cdesk-rust"
+        / "hydradek"
     )
-    assert not os.getenv("CDESK_HOME") and not state.exists(), "Profile must be fresh"
+    assert not os.getenv("HYDRADEK_HOME") and not state.exists(), "Profile must be fresh"
     base = Path(tempfile.mkdtemp()) / "acceptance"
     root, repo = prepare(base)
     ui = Terminal(root, app)

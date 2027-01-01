@@ -233,7 +233,7 @@ fn child(root: &Path, path: &Path) -> Option<(PathBuf, PathBuf)> {
     if rel.contains(':')
         || rel
             .split(['/', '\\'])
-            .any(|s| s == ".git" || s == ".cdesk-rust")
+            .any(|s| s == ".git" || s == ".hydradek" || s == ".cdesk-rust")
     {
         return None;
     }

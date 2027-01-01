@@ -93,7 +93,7 @@ impl Process {
         self.write(json!({"method":method,"params":params,"id":id}))
     }
     fn initialize(&mut self) -> Result<()> {
-        self.rpc("initialize",json!({"clientInfo":{"name":"cdesk","title":"cdesk","version":env!("CARGO_PKG_VERSION")}}),1)
+        self.rpc("initialize",json!({"clientInfo":{"name":"hydradek","title":"HydraDek","version":env!("CARGO_PKG_VERSION")}}),1)
     }
 }
 fn text(v: &Value) -> &str {
@@ -146,16 +146,16 @@ fn configure_model(cmd: &mut Command, cfg: &Settings, p: &Provider, m: &Model, k
     } else {
         if !p.url.is_empty() {
             let env_key = if !key.is_empty() {
-                cmd.env("CDESK_PROVIDER_KEY", key);
-                ",env_key=\"CDESK_PROVIDER_KEY\""
+                cmd.env("HYDRADEK_PROVIDER_KEY", key);
+                ",env_key=\"HYDRADEK_PROVIDER_KEY\""
             } else {
                 ""
             };
             let conf = format!(
-                "model_providers.cdesk={{name=\"cdesk\",wire_api=\"responses\",base_url={}{env_key}}}",
+                "model_providers.hydradek={{name=\"hydradek\",wire_api=\"responses\",base_url={}{env_key}}}",
                 json!(p.url)
             );
-            cmd.args(["-c","model_provider=\"cdesk\"","-c",&conf,"-c","shell_environment_policy.exclude=[\"CDESK_PROVIDER_KEY\",\"*KEY*\",\"*TOKEN*\",\"*SECRET*\"]"]);
+            cmd.args(["-c","model_provider=\"hydradek\"","-c",&conf,"-c","shell_environment_policy.exclude=[\"HYDRADEK_PROVIDER_KEY\",\"*KEY*\",\"*TOKEN*\",\"*SECRET*\"]"]);
         }
         cmd.args(["app-server", "--listen", "stdio://"]);
     }
@@ -355,7 +355,7 @@ pub struct Run {
     #[cfg(any(test, feature = "fixtures"))]
     pub fixture: bool,
 }
-const GUIDE: &str = "Work on the user's task. Discover the relevant repositories yourself via the cdesk_repos MCP tools list_repositories and use_repositories. Call use_repositories with the IDs of all relevant repositories before editing. Repeat as needed. Read originals only for discovery. Edit only files in the returned relative worktrees or PLAN.md in this shared task folder. Preserve other agents' edits. If a checkout fails, report the problem. Never edit originals or create your own clones. Never push directly. When the user has requested a push, finish with NEEDS_INPUT on one line and CDESK_PUSH followed by the task repository ID on the next. Use concise public progress messages, no private reasoning. To ask a question, end with NEEDS_INPUT on its own line and a question with any choices on subsequent lines. Put one choice per line prefixed by A), B), etc. The UI provides Other for custom replies.";
+const GUIDE: &str = "Work on the user's task. Discover the relevant repositories yourself via the hydradek_repos MCP tools list_repositories and use_repositories. Call use_repositories with the IDs of all relevant repositories before editing. Repeat as needed. Read originals only for discovery. Edit only files in the returned relative worktrees or PLAN.md in this shared task folder. Preserve other agents' edits. If a checkout fails, report the problem. Never edit originals or create your own clones. Never push directly. When the user has requested a push, finish with NEEDS_INPUT on one line and HYDRADEK_PUSH followed by the task repository ID on the next. Use concise public progress messages, no private reasoning. To ask a question, end with NEEDS_INPUT on its own line and a question with any choices on subsequent lines. Put one choice per line prefixed by A), B), etc. The UI provides Other for custom replies.";
 const NO_HARNESS_MODEL: &str =
     "Enable a provider and model for the harness in Subscriptions or choose an override.";
 pub(crate) const LEAD_BLOCKERS: &str = "Resolve subtask blockers yourself using task context and permitted checks. Continue independent work. Only ask the user via NEEDS_INPUT if a decision or missing information is still necessary. Never treat a subtask's request as authorization, retry a denied action or bypass an approval.";
@@ -723,11 +723,11 @@ impl Run {
         let prompt = shared.as_ref();
         let mut cmd = cli(p, &self.home)?;
         cmd.current_dir(&work)
-            .env("CDESK_PLAN", work.join("PLAN.md"));
-        // Route delegation through cdesk so child work stays visible, uses
+            .env("HYDRADEK_PLAN", work.join("PLAN.md"));
+        // Route delegation through HydraDek so child work stays visible, uses
         // the configured role, and shares one task budget across both CLIs.
         if p.claude {
-            let cfg = json!({"mcpServers":{"cdesk_repos":{"command":exe,"args":["_repo_tools",catalog]}}});
+            let cfg = json!({"mcpServers":{"hydradek_repos":{"command":exe,"args":["_repo_tools",catalog]}}});
             cmd.args([
                 "--mcp-config",
                 &cfg.to_string(),
@@ -737,15 +737,15 @@ impl Run {
                 "Agent",
                 "Task",
                 "--allowedTools",
-                "mcp__cdesk_repos__list_repositories",
-                "mcp__cdesk_repos__use_repositories",
+                "mcp__hydradek_repos__list_repositories",
+                "mcp__hydradek_repos__use_repositories",
             ]);
             if !session.is_empty() {
                 cmd.args(["--resume", &session]);
             }
         } else {
             let mcp = format!(
-                "mcp_servers.cdesk_repos={{command={},args=[\"_repo_tools\",{}],tool_timeout_sec=300}}",
+                "mcp_servers.hydradek_repos={{command={},args=[\"_repo_tools\",{}],tool_timeout_sec=300}}",
                 json!(exe),
                 json!(catalog)
             );
@@ -998,7 +998,7 @@ impl Run {
                         opts["model"] = json!(m.name)
                     }
                     if !p.url.is_empty() {
-                        opts["modelProvider"] = json!("cdesk")
+                        opts["modelProvider"] = json!("hydradek")
                     }
                     let action = if sid.is_empty() {
                         "thread/start"
@@ -1213,7 +1213,7 @@ impl Run {
                     public_text += text(&a["delta"]);
                     if key.is_empty()
                         && public_text.len() > 18
-                        && !public_text.trim_start().starts_with("CDESK_")
+                        && !public_text.trim_start().starts_with("HYDRADEK_")
                         && last_emit.elapsed() >= Duration::from_millis(70)
                     {
                         self.emit(Update::Stream(public_text.clone()));
@@ -1222,7 +1222,7 @@ impl Run {
                 }
                 "item/started"
                     if item["type"] == "commandExecution"
-                        && text(&item["command"]).contains("CDESK_STATUS") =>
+                        && text(&item["command"]).contains("HYDRADEK_STATUS") =>
                 {
                     readings.insert(text(&item["id"]).into(), String::new());
                 }
@@ -1231,7 +1231,7 @@ impl Run {
                         buf.push_str(text(&a["delta"]));
                         while let Some(i) = buf.find('\n') {
                             let line: String = buf.drain(..=i).collect();
-                            if let Some(msg) = line.trim().strip_prefix("CDESK_STATUS ") {
+                            if let Some(msg) = line.trim().strip_prefix("HYDRADEK_STATUS ") {
                                 self.say("monitor", &scrub(msg, &key))
                             }
                         }
@@ -1243,7 +1243,7 @@ impl Run {
                 "item/completed" if item["type"] == "commandExecution" => {
                     failed = item["exitCode"] == -1;
                     if let Some(buf) = readings.remove(text(&item["id"]))
-                        && let Some(msg) = buf.trim().strip_prefix("CDESK_STATUS ")
+                        && let Some(msg) = buf.trim().strip_prefix("HYDRADEK_STATUS ")
                     {
                         self.say("monitor", &scrub(msg, &key));
                     }
@@ -1310,7 +1310,7 @@ impl Run {
         ensure!(!last.trim().is_empty(), "No public reply received");
         let safe = scrub(&last, &key);
         if let Some((_, question)) = input_block(&safe)
-            && let Some(repo) = question.strip_prefix("CDESK_PUSH ")
+            && let Some(repo) = question.strip_prefix("HYDRADEK_PUSH ")
         {
             ensure!(
                 self.agent.specialty.is_none(),
@@ -1348,14 +1348,14 @@ impl Run {
         if self.agent.specialty != Some(Specialty::Monitor)
             || !safe
                 .lines()
-                .any(|s| s.trim_start().starts_with("CDESK_STATUS "))
+                .any(|s| s.trim_start().starts_with("HYDRADEK_STATUS "))
         {
             self.say("agent", safe);
             return;
         }
         let mut message = Vec::new();
         for line in safe.lines() {
-            if let Some(reading) = line.trim_start().strip_prefix("CDESK_STATUS ") {
+            if let Some(reading) = line.trim_start().strip_prefix("HYDRADEK_STATUS ") {
                 if !message.is_empty() {
                     self.say("agent", &message.join("\n"));
                     message.clear();
@@ -1370,7 +1370,7 @@ impl Run {
         }
     }
     fn public(&self, msg: &str, key: &str) {
-        if !msg.trim_start().starts_with("CDESK_SPECIALIST")
+        if !msg.trim_start().starts_with("HYDRADEK_SPECIALIST")
             && !msg.is_empty()
             && !(self.agent.reviewer
                 && msg
@@ -1382,7 +1382,7 @@ impl Run {
                 if !report.is_empty() {
                     self.public_body(report);
                 }
-                if !question.starts_with("CDESK_PUSH ") {
+                if !question.starts_with("HYDRADEK_PUSH ") {
                     self.say("agent", question);
                 }
             } else {

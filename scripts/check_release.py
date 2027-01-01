@@ -10,7 +10,9 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 HOME = re.compile(rb"(?i)(?:[a-z]:[\\/]users[\\/]|/(?:users|home)/)[^\\/\0\r\n]{1,80}[\\/]")
+ROOT = Path(__file__).resolve().parents[1]
 DOCS = {"GUIDE.md", "GETTING_STARTED.md", "THIRD-PARTY.txt", "LICENSE",
+        "RUNTIME-NOTICES.txt", "COPYRIGHT-library.html",
         "PROMPT-TERMINAL-LICENSE.txt", "PERFORMANCE.md", "harness.md", "PACKAGING.md", "copyright"}
 FONTS = {"SpaceMono", "IBMPlexMono", "JetBrainsMono", "VT323", "DepartureMono", "FiraMono"}
 
@@ -18,6 +20,24 @@ FONTS = {"SpaceMono", "IBMPlexMono", "JetBrainsMono", "VT323", "DepartureMono", 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def check_notice(name, data):
+    if name == "COPYRIGHT-library.html":
+        require(b"Copyright notices for The Rust Standard Library" in data
+                and b"out-of-tree-dependencies" in data and b"</html>" in data,
+                "Missing or incomplete Rust notices")
+        return
+    if name in ("copyright", "RUNTIME-NOTICES.txt"):
+        source = ROOT / "packaging" / name
+    elif name.endswith("-OFL.txt"):
+        source = ROOT / "fonts" / name
+    elif name in ("LICENSE", "THIRD-PARTY.txt", "PROMPT-TERMINAL-LICENSE.txt"):
+        source = ROOT / name
+    else:
+        return
+    require(data.replace(b"\r\n", b"\n") == source.read_bytes().replace(b"\r\n", b"\n"),
+            f"Packaged notice differs from release source: {name}")
 
 
 def deb_files(path):
@@ -38,10 +58,10 @@ def deb_files(path):
     with tarfile.open(fileobj=io.BytesIO(parts["control.tar.gz"]), mode="r:gz") as archive:
         require(archive.getnames() == ["./control"], "Unexpected maintainer scripts")
         control = archive.extractfile("./control").read().decode().splitlines()
-        require("Package: cdesk" in control and "Architecture: amd64" in control, "Invalid package metadata")
+        require("Package: hydradek" in control and "Architecture: amd64" in control, "Invalid package metadata")
     with tarfile.open(fileobj=io.BytesIO(parts["data.tar.gz"]), mode="r:gz") as archive:
-        targets = {PurePosixPath(p) for p in ("usr/bin", "usr/share/doc/cdesk",
-                   "usr/share/fonts/truetype/cdesk", "usr/share/fonts/opentype/cdesk")}
+        targets = {PurePosixPath(p) for p in ("usr/bin", "usr/share/doc/hydradek",
+                   "usr/share/fonts/truetype/hydradek", "usr/share/fonts/opentype/hydradek")}
         allowed = targets | {parent for p in targets for parent in p.parents if parent.parts}
         directories = {PurePosixPath(".")}
         for member in archive:
@@ -81,8 +101,8 @@ def check(path, wix):
     win = path.suffix == ".msi"
     require(win or path.suffix == ".deb", "Expected .deb or .msi")
     required = DOCS | {name + "-OFL.txt" for name in FONTS}
-    required |= ({"cdesk.exe", "cdesk-voice.exe", "cdesk.cmd"} if win
-                 else {"cdesk", "cdesk-voice", "cdesk-setup", "cdesk-gnome"})
+    required |= ({"hdek.exe", "hdek-voice.exe", "hdek.cmd"} if win
+                 else {"hdek", "hdek-voice", "hdek-setup", "hdek-gnome"})
     if not win:
         required |= {p.name for p in (Path(__file__).resolve().parents[1] / "fonts").iterdir()
                      if p.suffix in {".ttf", ".otf"}}
@@ -93,12 +113,13 @@ def check(path, wix):
             name = "GUIDE.md"
         require(name in required and name not in seen and data, f"Unexpected, empty or duplicate file {name}")
         seen.add(name)
+        check_notice(name, data)
         require(not HOME.search(data) and not HOME.search(data.replace(b"\0", b"")),
                 f"Possible personal build path in {name}")
         require(b"checkout-web" not in data and b"Fixture uses" not in data, f"Fixture content in {name}")
         if name == "LICENSE":
             require(b"Version 3, 29 June 2007" in data, "Missing GPLv3 text")
-        if name in ("cdesk.exe", "cdesk-voice.exe", "cdesk", "cdesk-voice"):
+        if name in ("hdek.exe", "hdek-voice.exe", "hdek", "hdek-voice"):
             require(data.startswith(b"MZ" if win else b"\x7fELF"), "Unexpected executable format")
     require(seen == required, f"Missing payload: {sorted(required - seen)}")
 

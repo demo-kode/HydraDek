@@ -1,3 +1,4 @@
+mod hydra;
 use crate::{
     app::*,
     appearance::{COLOR_ROW, FONT_ROW, Font, Scheme},
@@ -252,8 +253,7 @@ fn header(f: &mut Frame, a: Rect, app: &App) {
             f,
             rect(a, 0, 0, space, 1),
             vec![
-                fg("  cdesk ", BLUE).bold(),
-                fg("rust", DIM),
+                fg("  HydraDek    ", BLUE).bold(),
                 if space >= 34 && app.b.task().is_some_and(|t| t.snapshot.is_some()) {
                     fg(
                         "   Tasks   ",
@@ -436,7 +436,14 @@ fn side(f: &mut Frame, area: Rect, app: &App) {
         heading.push(fg(name.to_string_lossy().into_owned(), DIM));
     }
     line(f, row(area, 0), heading, SELECT);
-    let Some(p) = app.b.current() else { return };
+    let Some(p) = app.b.current() else {
+        hydra::draw(
+            f,
+            rect(area, 0, 1, area.width, area.height.saturating_sub(1)),
+            app.cfg.appearance.scheme,
+        );
+        return;
+    };
     let mut lines = vec![];
     let mut selected = 0;
     for (ti, t) in p.tasks.iter().enumerate().filter(|(_, t)| app.b.visible(t)) {
@@ -529,6 +536,14 @@ fn side(f: &mut Frame, area: Rect, app: &App) {
     }
     let h = area.height.saturating_sub(1);
     let start = window(lines.len(), selected, h);
+    if lines.len() < h as usize {
+        let top = 1 + lines.len() as u16;
+        hydra::draw(
+            f,
+            rect(area, 0, top, area.width, area.height - top),
+            app.cfg.appearance.scheme,
+        );
+    }
     for (i, (parts, bg)) in lines.into_iter().skip(start).take(h as usize).enumerate() {
         line(f, row(area, i as u16 + 1), parts, bg)
     }
@@ -1246,7 +1261,7 @@ fn names(v: &[&str]) -> Vec<String> {
 }
 fn title(app: &App) -> Vec<String> {
     match app.screen{
-        Screen::Menu=>names(&[["Choose colors, fonts, shortcuts and agent preferences.","Manage CLI logins, API keys and automatic routing.","Choose models, reasoning effort and Agent Override.","Save or apply a workspace template.","Browse board and review shortcuts.","Save this workspace and exit cdesk."][app.menu]]),
+        Screen::Menu=>names(&[["Choose colors, fonts, shortcuts and agent preferences.","Manage CLI logins, API keys and automatic routing.","Choose models, reasoning effort and Agent Override.","Save or apply a workspace template.","Browse board and review shortcuts.","Save this workspace and exit HydraDek."][app.menu]]),
         Screen::Settings if app.menu==6 => vec![
             if app.cfg.max_helpers == 0 {
                 "Automatic subtasks    Off".into()
@@ -1684,7 +1699,7 @@ fn setup_view(f: &mut Frame, area: Rect, app: &App) -> String {
         f,
         row(card, 0),
         vec![
-            fg("  cdesk    ", INK).bold(),
+            fg("  HydraDek    ", INK).bold(),
             fg("Agent setup", BLUE).bold(),
         ],
         SELECT,

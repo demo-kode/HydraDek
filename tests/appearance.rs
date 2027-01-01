@@ -1,11 +1,11 @@
 use anyhow::Result;
-use cdesk::{
+use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
+use hydradek::{
     app::{App, Screen},
     appearance::{Appearance, COLOR_ROW, FONT_ROW, Font, Scheme},
     data::{Settings, Workspace},
     ui,
 };
-use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, style::Color};
 use std::fs;
 

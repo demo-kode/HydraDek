@@ -179,7 +179,9 @@ fn inspect(job: &Job) -> Result<Vec<Target>> {
             .find(|r| r.name == msg.repo)
             .context("Task checkout missing")?;
         ensure!(
-            repo.branch == format!("cdesk/task-{}", &job.uid[..12]),
+            ["hydradek", "cdesk"]
+                .iter()
+                .any(|prefix| repo.branch == format!("{prefix}/task-{}", &job.uid[..12])),
             "Expected the task branch"
         );
         targets.push(target(repo, job.action).with_context(|| repo.name.clone())?);
@@ -197,7 +199,7 @@ pub(super) fn prepare(job: &Job) -> Result<Vec<Target>> {
             .map(|m| Target {
                 repo: Repo {
                     name: m.repo.clone(),
-                    branch: "cdesk/task-fixture".into(),
+                    branch: "hydradek/task-fixture".into(),
                     ..Default::default()
                 },
                 head: "fixture".into(),
@@ -323,7 +325,7 @@ fn commit(t: &Target, m: &Message) -> Result<String> {
             &m.body,
         ],
     )?;
-    let backup = format!("refs/cdesk/before-submit/{}/{}", t.repo.branch, t.head);
+    let backup = format!("refs/hydradek/before-submit/{}/{}", t.repo.branch, t.head);
     git(dir, &["update-ref", &backup, &t.head])?;
     let branch = format!("refs/heads/{}", t.repo.branch);
     git(
@@ -331,7 +333,7 @@ fn commit(t: &Target, m: &Message) -> Result<String> {
         &[
             "update-ref",
             "-m",
-            "cdesk PrePR submit",
+            "HydraDek PrePR submit",
             &branch,
             &new,
             &t.head,
@@ -433,7 +435,7 @@ mod tests {
             "pr",
             "create",
             "--head",
-            "cdesk/task-fixture",
+            "hydradek/task-fixture",
             "--title",
             &msg.title,
             "--body",

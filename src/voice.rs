@@ -42,7 +42,7 @@ impl Worker {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
-                .context("Cannot start cdesk-voice")?,
+                .context("Cannot start hdek-voice")?,
         );
         let stdout = worker.0.stdout.take().context("Missing speech output")?;
         // The UI starts recording only after receiving the handle. Cancelling
@@ -133,9 +133,9 @@ impl Voice {
             exe: std::env::current_exe()
                 .map(|p| {
                     p.with_file_name(if cfg!(windows) {
-                        "cdesk-voice.exe"
+                        "hdek-voice.exe"
                     } else {
-                        "cdesk-voice"
+                        "hdek-voice"
                     })
                 })
                 .unwrap_or_default(),
@@ -169,7 +169,10 @@ impl Voice {
     }
     pub(crate) fn start(&mut self, _fixture: bool) -> Result<()> {
         ensure!(!self.active(), "Voice is busy");
-        ensure!(self.exe.is_file(), "Missing cdesk-voice. Reinstall cdesk.");
+        ensure!(
+            self.exe.is_file(),
+            "Missing hdek-voice. Reinstall HydraDek."
+        );
         let installed = self.installed();
         #[cfg(any(test, feature = "fixtures"))]
         ensure!(

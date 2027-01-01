@@ -151,7 +151,7 @@ pub fn zoom(plus: bool) -> bool {
         if n <= 0
             || !String::from_utf16_lossy(&buf[..n as usize])
                 .to_lowercase()
-                .contains("cdesk")
+                .contains("hydradek")
         {
             return false;
         }

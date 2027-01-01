@@ -1,14 +1,16 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="cdesk" Manufacturer="cdesk" Language="1033" Scope="perUser"
+  <Package Name="HydraDek" Manufacturer="HydraDek" Language="1033" Scope="perUser"
            Version="$(var.ProductVersion)" UpgradeCode="4731E1EE-5E45-429F-9332-A09E16C48F93">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of cdesk is already installed." />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of HydraDek is already installed." />
+    <Icon Id="HydraDek.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="HydraDek.ico" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Property Id="ARPNOMODIFY" Value="1" />
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsDir" Name="Programs">
-        <Directory Id="INSTALLDIR" Name="cdesk">
-          <Component Id="CommandPath" Guid="9907C094-8468-462A-A92E-E0C2F78FA905">
-            <RegistryValue Root="HKCU" Key="Software\cdesk\Installer" Name="Path"
+        <Directory Id="INSTALLDIR" Name="HydraDek">
+          <Component Id="CommandPath" Guid="71DB07DD-0752-4258-A02B-65FF931AFDA3">
+            <RegistryValue Root="HKCU" Key="Software\HydraDek\Installer" Name="Path"
                            Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
             <Environment Id="UserPath" Name="PATH" Action="set" Part="last"
                          Value="[INSTALLDIR]" System="no" Permanent="no" />
@@ -18,7 +20,7 @@
         </Directory>
       </Directory>
     </StandardDirectory>
-    <Feature Id="Core" Title="cdesk" Level="1">
+    <Feature Id="Core" Title="HydraDek" Level="1">
       <ComponentRef Id="CommandPath" />
       <ComponentGroupRef Id="Payload" />
     </Feature>

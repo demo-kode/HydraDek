@@ -67,7 +67,7 @@ pub fn store(home: &Path, p: &Provider, key: &str) -> Result<()> {
         };
         let _ = home;
         let mut child = Command::new("secret-tool")
-            .args(["store", "--label=cdesk", "cdesk", &id])
+            .args(["store", "--label=HydraDek", "hydradek", &id])
             .stdin(Stdio::piped())
             .spawn()?;
         child.stdin.take().unwrap().write_all(key.as_bytes())?;
@@ -94,12 +94,14 @@ pub fn load(home: &Path, p: &Provider) -> Result<String> {
     #[cfg(not(windows))]
     {
         let _ = home;
-        if let Ok(output) = std::process::Command::new("secret-tool")
-            .args(["lookup", "cdesk", &id])
-            .output()
-            && output.status.success()
-        {
-            return Ok(String::from_utf8(output.stdout)?.trim_end().into());
+        for service in ["hydradek", "cdesk"] {
+            if let Ok(output) = std::process::Command::new("secret-tool")
+                .args(["lookup", service, &id])
+                .output()
+                && output.status.success()
+            {
+                return Ok(String::from_utf8(output.stdout)?.trim_end().into());
+            }
         }
     }
     if p.key_env.is_empty() {

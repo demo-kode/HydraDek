@@ -1,5 +1,5 @@
 #![cfg(feature = "fixtures")]
-use cdesk::{
+use hydradek::{
     data::*,
     engine::{Control, Run, Update, catalog},
     secrets,
@@ -11,7 +11,7 @@ fn run(claude: bool, msg: &str) -> (String, u64, State) {
     std::fs::create_dir(path.join("work")).unwrap();
     let mut settings = Settings::default();
     let p = &mut settings.providers[0];
-    p.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
+    p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
     p.claude = claude;
     let found = catalog(path, p).unwrap();
     let (models, efforts) = (found.models, found.efforts);

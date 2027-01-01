@@ -1,5 +1,5 @@
 use anyhow::Result;
-use cdesk::{app::App, data::Workspace, preview, ui};
+use hydradek::{app::App, data::Workspace, preview, ui};
 use ratatui::{Terminal, backend::TestBackend};
 use std::{hint::black_box, path::PathBuf, time::Instant};
 

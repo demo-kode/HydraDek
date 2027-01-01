@@ -19,7 +19,7 @@ pub fn command(cwd: &Path) -> Command {
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(["-c", "core.quotepath=false"]);
     // Backup refs and lock files can exceed MAX_PATH even in short projects.
-    // Scope this to cdesk's Git process, leaving the user's settings alone.
+    // Scope this to HydraDek's Git process, leaving the user's settings alone.
     #[cfg(windows)]
     cmd.args(["-c", "core.longpaths=true"]);
     for k in [
@@ -237,7 +237,7 @@ pub fn attach(dir: &Path, catalog: &Catalog, keys: &[String]) -> Result<Vec<Stri
             continue;
         }
         let base = git(origin, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-        let branch = format!("cdesk/task-{}", &uid[..12]);
+        let branch = format!("hydradek/task-{}", &uid[..12]);
         let path = work.join(key);
         ensure!(
             !path.try_exists()? && !path.is_symlink(),
@@ -465,7 +465,7 @@ impl Push {
 fn dispatch(dir: &Path, catalog: &Catalog, method: &str, p: &Value) -> Result<Value> {
     match method {
         "initialize" => Ok(
-            json!({"protocolVersion":p["protocolVersion"].as_str().unwrap_or("2025-06-18"),"capabilities":{"tools":{}},"serverInfo":{"name":"cdesk_repos","version":env!("CARGO_PKG_VERSION")}}),
+            json!({"protocolVersion":p["protocolVersion"].as_str().unwrap_or("2025-06-18"),"capabilities":{"tools":{}},"serverInfo":{"name":"hydradek_repos","version":env!("CARGO_PKG_VERSION")}}),
         ),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools":[

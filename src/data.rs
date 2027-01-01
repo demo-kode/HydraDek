@@ -38,21 +38,50 @@ pub fn save<T: Serialize + ?Sized>(p: &Path, v: &T) -> Result<()> {
 pub fn read<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T> {
     serde_json::from_slice(&fs::read(p)?).with_context(|| format!("Reading {}", p.display()))
 }
+// Worktrees and provider sessions can contain absolute paths. Keep existing
+// boards in their original directories and reuse the same process locks.
+pub(crate) fn state_dir(root: &Path, name: &str, legacy: &str) -> PathBuf {
+    let current = root.join(name);
+    let previous = root.join(legacy);
+    if !current.exists() && previous.is_dir() {
+        previous
+    } else {
+        current
+    }
+}
+pub(crate) fn workspace_dir(root: &Path) -> PathBuf {
+    state_dir(root, ".hydradek", ".cdesk-rust")
+}
 pub fn home() -> Result<PathBuf> {
-    if let Some(p) = env::var_os("CDESK_HOME") {
+    if let Some(p) = env::var_os("HYDRADEK_HOME").or_else(|| env::var_os("CDESK_HOME")) {
         return Ok(p.into());
     }
-    if let Some(p) = env::var_os(if cfg!(windows) {
+    let base = if let Some(p) = env::var_os(if cfg!(windows) {
         "LOCALAPPDATA"
     } else {
         "XDG_STATE_HOME"
     }) {
-        return Ok(PathBuf::from(p).join("cdesk-rust"));
+        PathBuf::from(p)
+    } else {
+        PathBuf::from(env::var_os("HOME").context("Set HYDRADEK_HOME")?).join(".local/state")
+    };
+    Ok(state_dir(&base, "hydradek", "cdesk-rust"))
+}
+#[cfg(test)]
+mod upgrade_tests {
+    use super::*;
+    #[test]
+    fn legacy_boards_reuse_storage_and_locks() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        assert_eq!(workspace_dir(root), root.join(".hydradek"));
+        let old = root.join(".cdesk-rust");
+        private(&old)?;
+        assert_eq!(workspace_dir(root), old);
+        private(&root.join(".hydradek"))?;
+        assert_eq!(workspace_dir(root), root.join(".hydradek"));
+        Ok(())
     }
-    Ok(
-        PathBuf::from(env::var_os("HOME").context("Set CDESK_HOME")?)
-            .join(".local/state/cdesk-rust"),
-    )
 }
 pub fn lock(path: &Path) -> Result<File> {
     let f = File::options()
@@ -62,7 +91,7 @@ pub fn lock(path: &Path) -> Result<File> {
         .write(true)
         .open(path)?;
     f.try_lock_exclusive()
-        .context("This workspace is open in another cdesk process")?;
+        .context("This workspace is open in another HydraDek process")?;
     Ok(f)
 }
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq, Debug)]
@@ -912,7 +941,7 @@ impl Workspace {
     fn at(home: PathBuf, root: PathBuf) -> Result<Self> {
         private(&home)?;
         ensure!(root.is_dir(), "Choose a directory");
-        let layout = root.join(".cdesk-rust");
+        let layout = workspace_dir(&root);
         private(&layout).with_context(|| {
             format!(
                 "Cannot open {}. Choose a writable folder with --workspace FOLDER.",
@@ -955,7 +984,7 @@ impl Workspace {
         self.save_layout(board)
     }
     pub(crate) fn save_layout(&self, board: &Board) -> Result<()> {
-        let dir = self.root.join(".cdesk-rust");
+        let dir = workspace_dir(&self.root);
         ensure!(!crate::vcs::linked(&dir), "Workspace folder moved");
         let projects: Vec<_> = board
             .projects

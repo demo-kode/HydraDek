@@ -1,10 +1,10 @@
 use anyhow::Result;
-use cdesk::{
+use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
+use hydradek::{
     app::{App, ModelTarget, Screen},
     data::*,
     ui,
 };
-use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 
 fn key(a: &mut App, code: K) -> Result<()> {
@@ -57,9 +57,9 @@ mod delegation {
         a.ws.fixture = false;
         a.cfg = Settings::default();
         let p = &mut a.cfg.providers[0];
-        p.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
+        p.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
         let mut task = Task::new("Harness", Model::default());
-        task.approved.push(cdesk::secrets::key_id(p));
+        task.approved.push(hydradek::secrets::key_id(p));
         task.agents.push(Agent::new("Manual", Model::default()));
         a.b = Board {
             projects: vec![Project {
@@ -108,7 +108,7 @@ mod delegation {
         for claude in [false, true] {
             let mut a = fixture()?;
             a.cfg.providers[0].claude = claude;
-            a.b.task_mut().unwrap().approved = vec![cdesk::secrets::key_id(&a.cfg.providers[0])];
+            a.b.task_mut().unwrap().approved = vec![hydradek::secrets::key_id(&a.cfg.providers[0])];
             send(&mut a, "weekly quota")?;
             wait(&mut a);
             let expected = if claude { 37 } else { 42 };
@@ -139,7 +139,7 @@ mod delegation {
         for claude in [false, true] {
             let mut a = fixture()?;
             a.cfg.providers[0].claude = claude;
-            a.b.task_mut().unwrap().approved = vec![cdesk::secrets::key_id(&a.cfg.providers[0])];
+            a.b.task_mut().unwrap().approved = vec![hydradek::secrets::key_id(&a.cfg.providers[0])];
             send(&mut a, "lose connection")?;
             until_retry(&mut a, "Retry ");
             let session = a.b.agent().unwrap().thread.clone();
@@ -181,7 +181,7 @@ mod delegation {
         let mut a = fixture()?;
         send(&mut a, "lose connection")?;
         until_retry(&mut a, "Retry ");
-        a.live[&a.b.agent().unwrap().id].send(cdesk::engine::Control::Stop)?;
+        a.live[&a.b.agent().unwrap().id].send(hydradek::engine::Control::Stop)?;
         wait(&mut a);
         let agent = a.b.agent().unwrap();
         assert_eq!(agent.status, State::Interrupted);
@@ -216,7 +216,7 @@ mod delegation {
 
     #[test]
     fn paste_to_manual_subtask_is_readable_by_lead_and_delegated_review() -> Result<()> {
-        use cdesk::clipboard::Paste;
+        use hydradek::clipboard::Paste;
         let mut a = fixture()?;
         key(&mut a, K::Down)?;
         assert_eq!(a.b.agent().unwrap().name, "Manual");
@@ -302,7 +302,7 @@ mod delegation {
             assert!(
                 a.history
                     .iter()
-                    .all(|m| !m.text.contains("CDESK_SPECIALIST"))
+                    .all(|m| !m.text.contains("HYDRADEK_SPECIALIST"))
             );
         }
         assert_eq!(t.agents[1].model.effort, "low");
@@ -357,7 +357,7 @@ mod delegation {
             assert_eq!(&std::fs::read_to_string(file)?, full);
             a.ws.save_board(&a.b)?;
             a.b = a.ws.board()?;
-            cdesk::selection::Target::Source(path.into(), 1).follow(&mut a)?;
+            hydradek::selection::Target::Source(path.into(), 1).follow(&mut a)?;
             assert_eq!(
                 a.file_view.as_ref().unwrap().lines.last().unwrap(),
                 "FINAL EVIDENCE"
@@ -417,7 +417,7 @@ mod delegation {
         let mut a = fixture()?;
         let claude = &mut a.cfg.providers[1];
         claude.auto = true;
-        claude.cli = env!("CARGO_BIN_EXE_cdesk-fixture").into();
+        claude.cli = env!("CARGO_BIN_EXE_hydradek-fixture").into();
         a.cfg.routes[2] = Model {
             provider: 1,
             name: "claude-mock".into(),
@@ -437,7 +437,7 @@ mod delegation {
         assert_eq!(t.agents[1].model.provider, 1);
         assert_eq!(t.agents[2].model.name, "test-model");
         assert_eq!(t.agents[0].status, State::Running);
-        a.live[&t.agents[0].id].send(cdesk::engine::Control::Steer("Only docs now".into()))?;
+        a.live[&t.agents[0].id].send(hydradek::engine::Control::Steer("Only docs now".into()))?;
         key(&mut a, K::Char('y'))?;
         wait(&mut a);
         let t = a.b.task().unwrap();
@@ -482,7 +482,9 @@ mod delegation {
         key(&mut a, K::Down)?;
         send(&mut a, "report-question")?;
         wait(&mut a);
-        assert!(matches!(&a.questions[0].kind, cdesk::app::Decision::Reply(id) if id == &helper));
+        assert!(
+            matches!(&a.questions[0].kind, hydradek::app::Decision::Reply(id) if id == &helper)
+        );
         Ok(())
     }
     #[test]
@@ -496,7 +498,7 @@ mod delegation {
         assert!(!t.agents[1].thread.is_empty());
         assert_eq!(t.agents[0].status, State::Waiting);
         assert!(
-            matches!(&a.questions[0].kind, cdesk::app::Decision::Reply(id) if id == &t.agents[0].id)
+            matches!(&a.questions[0].kind, hydradek::app::Decision::Reply(id) if id == &t.agents[0].id)
         );
         assert_eq!(
             a.questions[0].request.prompt,
@@ -572,7 +574,7 @@ mod delegation {
                 .find(|a| a.name == "Boot")
                 .unwrap();
         assert_eq!(boot.status, State::Running);
-        a.live[&boot.id].send(cdesk::engine::Control::Stop)?;
+        a.live[&boot.id].send(hydradek::engine::Control::Stop)?;
         wait(&mut a);
         assert!(a.live.is_empty() && a.questions.is_empty());
         let t = a.b.task().unwrap();

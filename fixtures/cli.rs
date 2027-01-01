@@ -27,7 +27,7 @@ fn discussion(msg: &str) -> String {
         (3, "answer", "One charge is recorded.")
     };
     format!(
-        "CDESK_REVIEW {}",
+        "HYDRADEK_REVIEW {}",
         json!({"thread":thread,"kind":kind,"body":body})
     )
 }
@@ -88,7 +88,7 @@ fn main() {
                     content[0]["text"]
                         .as_str()
                         .unwrap()
-                        .contains(".cdesk-attachments/")
+                        .contains(".hydradek-attachments/")
                 );
                 let source = &content[1]["source"];
                 assert_eq!(source["type"], "base64");
@@ -282,12 +282,12 @@ fn main() {
                     finish();
                 } else if msg.contains("Pending on snapshot #") {
                     say(
-                        "CDESK_REVIEW {\"thread\":1,\"kind\":\"fixed\",\"body\":\"intermediate only\"}",
+                        "HYDRADEK_REVIEW {\"thread\":1,\"kind\":\"fixed\",\"body\":\"intermediate only\"}",
                     );
                     say(&discussion(msg));
                     finish();
                 } else if msg.ends_with("  check\n\timage [Image #1]  \n") {
-                    assert!(msg.contains(".cdesk-attachments/"));
+                    assert!(msg.contains(".hydradek-attachments/"));
                     verify_image(&p["input"][1]);
                     say("Codex verified image");
                     finish();
@@ -295,11 +295,11 @@ fn main() {
                     assert_eq!(p["model"], "monitor-model");
                     assert!(msg.contains("You are the monitoring subtask"));
                     send(
-                        json!({"method":"item/started","params":{"item":{"type":"commandExecution","id":"17","command":"echo CDESK_STATUS"}}}),
+                        json!({"method":"item/started","params":{"item":{"type":"commandExecution","id":"17","command":"echo HYDRADEK_STATUS"}}}),
                     );
                     for s in [
-                        "secret line\nCDESK_STA",
-                        "TUS Starting VM\nCDESK_STATUS Booted\nCDESK_STATUS Ready",
+                        "secret line\nHYDRADEK_STA",
+                        "TUS Starting VM\nHYDRADEK_STATUS Booted\nHYDRADEK_STATUS Ready",
                     ] {
                         send(
                             json!({"method":"item/commandExecution/outputDelta","params":{"itemId":"17","delta":s}}),
@@ -310,9 +310,9 @@ fn main() {
                     );
                 } else if msg.ends_with("monitor") {
                     send(
-                        json!({"method":"item/started","params":{"item":{"type":"commandExecution","id":"1","command":"echo CDESK_STATUS"}}}),
+                        json!({"method":"item/started","params":{"item":{"type":"commandExecution","id":"1","command":"echo HYDRADEK_STATUS"}}}),
                     );
-                    for s in ["private output\nCDESK_", "STATUS p95 32ms\n"] {
+                    for s in ["private output\nHYDRADEK_", "STATUS p95 32ms\n"] {
                         send(
                             json!({"method":"item/commandExecution/outputDelta","params":{"itemId":"1","delta":s}}),
                         )
@@ -361,15 +361,15 @@ fn main() {
                         assert_eq!(p["model"], "mock");
                         assert_eq!(p["effort"], "high");
                         assert!(msg.contains("Do not delegate."));
-                        assert!(!msg.contains("CDESK_SPECIALIST"));
+                        assert!(!msg.contains("HYDRADEK_SPECIALIST"));
                         say("Direct model completed")
                     } else if msg.ends_with("detailed-handoff") {
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Test","name":"Evidence","goal":"inspect detailed evidence"}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Test","name":"Evidence","goal":"inspect detailed evidence"}"#,
                         )
                     } else if msg.ends_with("watch-handoff") {
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Monitor","name":"Evidence","goal":"observe detailed evidence","wait":true}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Monitor","name":"Evidence","goal":"observe detailed evidence","wait":true}"#,
                         )
                     } else if msg.ends_with("observe detailed evidence")
                         || msg.contains(r#""goal":"inspect detailed evidence""#)
@@ -395,25 +395,25 @@ fn main() {
                             .split_once(')')
                             .unwrap()
                             .0;
-                        assert!(link.starts_with(".cdesk-reports/Evidence-"));
+                        assert!(link.starts_with(".hydradek-reports/Evidence-"));
                         let full = std::fs::read_to_string(link).unwrap();
                         assert!(full.len() > 2400 && full.ends_with("FINAL EVIDENCE"));
                         say("Lead read the final evidence")
                     } else if msg.ends_with("parallel-watches") {
                         say(
-                            r#"CDESK_SPECIALIST [{"operation":"Monitor","name":"Boot","goal":"observe the serial port","wait":true},{"operation":"Monitor","name":"Logs","goal":"watch undecided service"}]"#,
+                            r#"HYDRADEK_SPECIALIST [{"operation":"Monitor","name":"Boot","goal":"observe the serial port","wait":true},{"operation":"Monitor","name":"Logs","goal":"watch undecided service"}]"#,
                         )
                     } else if msg.ends_with("background-question") {
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Monitor","name":"Logs","goal":"watch undecided service","wait":false}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Monitor","name":"Logs","goal":"watch undecided service","wait":false}"#,
                         )
                     } else if msg.ends_with("background-failure") {
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Monitor","name":"Logs","goal":"watch failing service","wait":true}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Monitor","name":"Logs","goal":"watch failing service","wait":true}"#,
                         )
                     } else if msg.ends_with("background-consent") {
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Monitor","name":"Logs","goal":"check approval","wait":true}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Monitor","name":"Logs","goal":"check approval","wait":true}"#,
                         )
                     } else if msg.ends_with("watch undecided service") {
                         assert!(msg.contains("You were assigned by the lead"));
@@ -421,7 +421,7 @@ fn main() {
                     } else if msg.contains("Your monitor finished.") && msg.contains("Blocked.") {
                         assert!(
                             msg.contains("Resolve subtask blockers")
-                                && !msg.contains("CDESK_SPECIALIST")
+                                && !msg.contains("HYDRADEK_SPECIALIST")
                         );
                         assert_eq!(p["model"], "lead-model");
                         if msg.contains("Service log inaccessible") {
@@ -434,22 +434,22 @@ fn main() {
                     } else if msg.ends_with("boot-and-verify") {
                         assert!(msg.contains("ALWAYS assign monitoring"));
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Monitor","name":"Boot","goal":"observe the serial port","wait":true}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Monitor","name":"Boot","goal":"observe the serial port","wait":true}"#,
                         )
                     } else if msg.contains("Your monitor finished.") {
                         assert!(msg.contains("Boot  Steering accepted"));
-                        assert!(!msg.contains("CDESK_SPECIALIST"));
+                        assert!(!msg.contains("HYDRADEK_SPECIALIST"));
                         assert_eq!(p["model"], "lead-model");
                         say("Boot verified")
                     } else if msg.ends_with("review shared photo") {
                         assert_eq!(p["model"], "lead-model");
                         verify_shared_photo(msg, &p["input"]);
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Review","name":"Photo","goal":"check local picture"}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Review","name":"Photo","goal":"check local picture"}"#,
                         )
                     } else if msg.ends_with("review-retry-flow") {
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Review","name":"Audit","goal":"inspect checkout retries"}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Review","name":"Audit","goal":"inspect checkout retries"}"#,
                         )
                     } else if msg.contains("Verify these helper results")
                         && msg.contains("First audit ready")
@@ -458,14 +458,14 @@ fn main() {
                             r#"["Audit","Review","available","inspect checkout retries"]"#
                         ));
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Review","name":"Verify","goal":"recheck retry logic"}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Review","name":"Verify","goal":"recheck retry logic"}"#,
                         )
                     } else if msg.ends_with("separate-opinion") {
                         assert!(
                             msg.contains(r#"["Audit","Review","available","recheck retry logic"]"#)
                         );
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Review","name":"Safety","goal":"check access controls","fresh":true}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Review","name":"Safety","goal":"check access controls","fresh":true}"#,
                         )
                     } else if msg.ends_with("pick-earlier-reviewer") {
                         assert!(
@@ -476,36 +476,36 @@ fn main() {
                         ));
                         assert!(!msg.contains("PRIVATE"));
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Review","name":"Safety","reuse":"Audit","goal":"confirm retry fix"}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Review","name":"Safety","reuse":"Audit","goal":"confirm retry fix"}"#,
                         )
                     } else if msg.ends_with("crew-request") {
                         assert!(msg.contains("Proactively delegate"));
                         say(
-                            r#"CDESK_SPECIALIST [{"operation":"Test","goal":"verify changes","name":"Probe","model":"bypass"},{"operation":"Fix","goal":"fix parser","name":"Probe"},{"operation":"Review","name":"two words","goal":"inspect changes"},{"operation":"Plan","name":"Extra","goal":"over budget"}]"#,
+                            r#"HYDRADEK_SPECIALIST [{"operation":"Test","goal":"verify changes","name":"Probe","model":"bypass"},{"operation":"Fix","goal":"fix parser","name":"Probe"},{"operation":"Review","name":"two words","goal":"inspect changes"},{"operation":"Plan","name":"Extra","goal":"over budget"}]"#,
                         )
                     } else if msg.ends_with("cross-provider") {
                         assert!(args.contains(&"features.multi_agent=false".to_owned()));
                         say(
-                            r#"CDESK_SPECIALIST [{"operation":"Plan","name":"Docs","goal":"inspect docs"},{"operation":"Test","name":"Checks","goal":"run unit suite"}]"#,
+                            r#"HYDRADEK_SPECIALIST [{"operation":"Plan","name":"Docs","goal":"inspect docs"},{"operation":"Test","name":"Checks","goal":"run unit suite"}]"#,
                         )
                     } else if msg.ends_with("native-question") {
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Test","name":"Scope","goal":"test native question"}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Test","name":"Scope","goal":"test native question"}"#,
                         )
                     } else if msg.ends_with("command-consent") {
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Test","name":"Scope","goal":"test command consent"}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Test","name":"Scope","goal":"test command consent"}"#,
                         )
                     } else if msg.ends_with("child-question") {
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Test","name":"Scope","goal":"pick coverage"}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Test","name":"Scope","goal":"pick coverage"}"#,
                         )
                     } else if msg.ends_with("nested-request") {
                         say(
-                            r#"CDESK_SPECIALIST {"operation":"Plan","name":"Sketch","goal":"try nesting"}"#,
+                            r#"HYDRADEK_SPECIALIST {"operation":"Plan","name":"Sketch","goal":"try nesting"}"#,
                         )
                     } else if msg.ends_with("delegate") {
-                        say("CDESK_SPECIALIST {\"operation\":\"Test\",\"goal\":\"check code\"}")
+                        say("HYDRADEK_SPECIALIST {\"operation\":\"Test\",\"goal\":\"check code\"}")
                     } else if msg.contains("Complete only this operation") {
                         assert!(!msg.contains("Proactively delegate"));
                         if p["model"] == "continuity-model" {
@@ -525,7 +525,7 @@ fn main() {
                             assert!(msg.contains("You were assigned by the lead"));
                             say("Found a unit suite.\nNEEDS_INPUT\nWhich suite?\nA) Unit\nB) Full")
                         } else if msg.contains("try nesting") {
-                            say(r#"CDESK_SPECIALIST {"operation":"Test","goal":"forbidden"}"#)
+                            say(r#"HYDRADEK_SPECIALIST {"operation":"Test","goal":"forbidden"}"#)
                         } else if msg.contains("verify changes") {
                             assert_eq!(p["model"], "test-model");
                             assert_eq!(p["effort"], "low");
@@ -593,7 +593,7 @@ fn main() {
                 if p["input"][0]["text"] != "steer" {
                     let text = p["input"][0]["text"].as_str().unwrap();
                     assert!(text.ends_with("  check\n\timage [Image #1]  \n"));
-                    assert!(text.contains(".cdesk-attachments/"));
+                    assert!(text.contains(".hydradek-attachments/"));
                     verify_image(&p["input"][1]);
                 }
                 send(json!({"id":id,"result":{}}));
@@ -612,9 +612,9 @@ fn verify_image(image: &Value) {
 }
 
 fn verify_shared_photo(prompt: &str, input: &Value) {
-    assert!(prompt.contains(".cdesk-attachments/"));
+    assert!(prompt.contains(".hydradek-attachments/"));
     assert_eq!(input.as_array().unwrap().len(), 1, "no native image replay");
-    let mut files = std::fs::read_dir(".cdesk-attachments").unwrap();
+    let mut files = std::fs::read_dir(".hydradek-attachments").unwrap();
     let path = files.next().unwrap().unwrap().path();
     assert_eq!(
         std::fs::read(path).unwrap(),

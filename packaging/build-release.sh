@@ -5,8 +5,8 @@ out=$1
 target=x86_64-unknown-linux-musl
 export CC_x86_64_unknown_linux_musl=musl-gcc
 export RUSTFLAGS="--remap-path-prefix=$HOME=/builder"
-cargo build --release --bin cdesk --target "$target" --frozen
-app="target/$target/release/cdesk"
+cargo build --release --bin hdek --target "$target" --frozen
+app="target/$target/release/hdek"
 "$app" --version
 
 # Link against the oldest libc in the release test matrix. Keep Cargo and
@@ -20,9 +20,9 @@ docker run --rm -v "$PWD/voice:/source:ro" -v "$(realpath ../whisper):/whisper:r
         -DFETCHCONTENT_SOURCE_DIR_WHISPER_CPP=/whisper \
         -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
         -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++"
-    cmake --build /tmp/build --config Release --target cdesk-voice --parallel 2
-    strip -o /out/cdesk-voice /tmp/build/cdesk-voice
-    ldd /out/cdesk-voice
+    cmake --build /tmp/build --config Release --target hdek-voice --parallel 2
+    strip -o /out/hdek-voice /tmp/build/hdek-voice
+    ldd /out/hdek-voice
 '
-python packaging/build.py deb --app "$app" --voice target/voice/cdesk-voice --out "$out"
+python packaging/build.py deb --app "$app" --voice target/voice/hdek-voice --out "$out"
 python scripts/check_release.py "$out"/*.deb

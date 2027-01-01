@@ -1,4 +1,4 @@
-//! Only cdesk's app-server children get this home. The desktop app owns sign-in.
+//! Only HydraDek's app-server children get this home. The desktop app owns sign-in.
 use crate::{
     data::{Provider, private},
     vcs::linked,
@@ -49,14 +49,14 @@ fn shared_file(home: &Path, name: &str) -> Result<()> {
 }
 
 fn profile(root: &Path) -> Result<PathBuf> {
-    let home = root.join("cdesk");
+    let home = crate::data::state_dir(root, "hydradek", "cdesk");
     private(&home)?;
-    ensure!(!linked(&home), "Linked cdesk Codex home");
+    ensure!(!linked(&home), "Linked HydraDek Codex home");
     // Codex resolves symlinks during atomic credential replacement. Never
     // snapshot auth.json or create a hard link with a stale refresh token.
     if !root.join("auth.json").is_file() {
         bail!(
-            "cdesk needs a file-based Codex login. Check your Codex credential storage and run codex login."
+            "HydraDek needs a file-based Codex login. Check your Codex credential storage and run codex login."
         );
     }
     shared_file(&home, "auth.json")?;
@@ -170,10 +170,10 @@ mod tests {
         let root = dir.path();
         assert!(profile(root).is_err());
         fs::write(root.join("auth.json"), "desktop")?;
-        fs::write(root.join("cdesk/auth.json"), "unexpected")?;
+        fs::write(root.join("hydradek/auth.json"), "unexpected")?;
         assert!(profile(root).is_err());
         assert_eq!(
-            fs::read_to_string(root.join("cdesk/auth.json"))?,
+            fs::read_to_string(root.join("hydradek/auth.json"))?,
             "unexpected"
         );
         assert_eq!(fs::read_to_string(root.join("auth.json"))?, "desktop");

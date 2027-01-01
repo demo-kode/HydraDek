@@ -1,14 +1,14 @@
 use anyhow::Result;
-use cdesk::{
+use crossterm::event::{
+    KeyCode as K, KeyEvent, KeyModifiers as M, MouseButton::Left, MouseEvent, MouseEventKind::*,
+};
+use hydradek::{
     app::App,
     clipboard::Paste,
     data::Workspace,
     input::{InputMode, TextInput},
     selection::{Pointer, Surface, Target},
     ui,
-};
-use crossterm::event::{
-    KeyCode as K, KeyEvent, KeyModifiers as M, MouseButton::Left, MouseEvent, MouseEventKind::*,
 };
 use ratatui::{
     Terminal,
@@ -71,16 +71,16 @@ fn copied(pointer: &mut Pointer) -> Result<String> {
 #[test]
 fn keyboard_selection_edit_paste_and_masking() -> Result<()> {
     for mode in [InputMode::Line, InputMode::Area] {
-        let mut input = TextInput::new(mode, "testé🌎");
+        let mut input = TextInput::new(mode, "testÃ©ðŸŒŽ");
         input.edit(KeyEvent::new(K::Left, M::SHIFT));
         input.edit(KeyEvent::new(K::Left, M::SHIFT));
         input.copy(|t| {
-            assert_eq!(t, "é🌎");
+            assert_eq!(t, "Ã©ðŸŒŽ");
             Ok(())
         })?;
         input.edit(KeyEvent::new(K::Home, M::SHIFT));
         input.edit(KeyEvent::new(K::Char('a'), M::NONE));
-        assert_eq!(input.text, "aé🌎");
+        assert_eq!(input.text, "aÃ©ðŸŒŽ");
         input.edit(KeyEvent::new(K::Char('a'), M::CONTROL));
         input.masked = true;
         assert!(input.copy(|_| unreachable!()).is_err());
@@ -112,7 +112,7 @@ fn keyboard_selection_edit_paste_and_masking() -> Result<()> {
 #[test]
 fn editor_mouse_and_keyboard_share_the_selection() -> Result<()> {
     let mut app = fixture()?;
-    app.paste(Paste::Text("start\t漢\n  end!".into()))?;
+    app.paste(Paste::Text("start\tæ¼¢\n  end!".into()))?;
     let (surface, buf) = draw(&app, 92)?;
     let a = find(&buf, "start");
     let b = find(&buf, "end!");
@@ -121,7 +121,7 @@ fn editor_mouse_and_keyboard_share_the_selection() -> Result<()> {
     let (_, selected) = draw(&app, 92)?;
     assert_eq!(selected[b].bg, Color::Rgb(119, 255, 174));
     let input = app.focused_input().unwrap();
-    assert_eq!(&input.text[input.selection().unwrap()], "start\t漢\n  end");
+    assert_eq!(&input.text[input.selection().unwrap()], "start\tæ¼¢\n  end");
     app.paste(Paste::Text("replacement".into()))?;
     assert_eq!(app.focused_input().unwrap().text, "replacement!");
     app.key(KeyEvent::new(K::Char('a'), M::CONTROL))?;
@@ -274,12 +274,12 @@ fn markdown_images_show_only_clickable_titles() -> Result<()> {
     let path = "project/packages/worker/services/preview-reports/windows/.artifacts/details.png";
     let url = "https://example.org/screen.png";
     let raw = format!(
-        "![Dark retro dashboard]({path}) · [Fixture](fixture.html)\n![**Preview**]({url} \"Tooltip\")"
+        "![Dark retro dashboard]({path}) Â· [Fixture](fixture.html)\n![**Preview**]({url} \"Tooltip\")"
     );
     app.b.agent_mut().unwrap().streaming = raw.clone();
     let (surface, buf) = draw(&app, 100)?;
     let mut pointer = Pointer::default();
-    let (x, y) = find(&buf, "Dark retro dashboard · Fixture");
+    let (x, y) = find(&buf, "Dark retro dashboard Â· Fixture");
     assert_eq!(buf[(x - 1, y)].symbol(), " ");
     let preview = find(&buf, "Preview");
     assert!(buf[preview].modifier.contains(Modifier::BOLD));
@@ -314,9 +314,10 @@ fn markdown_images_show_only_clickable_titles() -> Result<()> {
 fn empty_image_labels_keep_a_click_target_without_exposing_the_path() -> Result<()> {
     let mut app = fixture()?;
     app.b.agent_mut().unwrap().streaming =
-        "![](a.png \"Résumé\") · ![](b.png) · [Report](report.html)\n`![Literal](code.png)`".into();
+        "![](a.png \"RÃ©sumÃ©\") Â· ![](b.png) Â· [Report](report.html)\n`![Literal](code.png)`"
+            .into();
     let (surface, buf) = draw(&app, 100)?;
-    let (x, y) = find(&buf, "Résumé · Image · Report");
+    let (x, y) = find(&buf, "RÃ©sumÃ© Â· Image Â· Report");
     find(&buf, "`![Literal](code.png)`");
     let mut pointer = Pointer::default();
     for (offset, name) in [(0, "a.png"), (9, "b.png"), (17, "report.html")] {
@@ -436,10 +437,17 @@ fn standalone_heading_hides_opening_and_closing_hashes_only_in_the_reader() -> R
     app.b.agent_mut().unwrap().streaming = raw.into();
     app.paste(Paste::Text(raw.into()))?;
     let (_, buf) = draw(&app, 120)?;
-    let rendered = buf.content().iter().map(|c| c.symbol()).collect::<String>();
-    assert_eq!(rendered.matches("###").count(), 2);
     let title = find(&buf, "Remaining graphics");
     let draft = find(&buf, raw);
+    // Only the editable draft should retain the Markdown markers. Ignore sidebar art.
+    let left = title.0.min(draft.0) as usize;
+    let rendered = buf
+        .content()
+        .chunks(buf.area.width as usize)
+        .flat_map(|row| &row[left..])
+        .map(|c| c.symbol())
+        .collect::<String>();
+    assert_eq!(rendered.matches("###").count(), 2);
     assert_ne!(title.1, draft.1);
     assert_eq!(buf[title].fg, Color::Rgb(119, 255, 174));
     assert!(buf[title].modifier.contains(Modifier::BOLD));
@@ -533,7 +541,7 @@ fn markdown_emphasis_renders_and_copies_without_delimiters() -> Result<()> {
 #[test]
 fn plan_preserves_code_and_renders_emphasis_after_scrolling() -> Result<()> {
     let mut app = fixture()?;
-    app.screen = cdesk::app::Screen::Plan;
+    app.screen = hydradek::app::Screen::Plan;
     app.doc = "# Title\r\n**Ship** _later_\r\n```\r\n**literal**\r\n```".into();
     let (_, preview) = draw(&app, 100)?;
     let pos = find(&preview, "Title");
@@ -579,7 +587,7 @@ fn code_partial_streams_and_drafts_keep_their_stars() -> Result<()> {
 }
 #[test]
 fn wrapped_markdown_labels_keep_targets_and_attachment_offsets() -> Result<()> {
-    use cdesk::data::{ImageLink, Message};
+    use hydradek::data::{ImageLink, Message};
     let mut app = fixture()?;
     let label = "A very long title for the documentation with a wrapped ending";
     let dest = "https://example.org/a(b)?ref=3";
@@ -660,7 +668,7 @@ fn windows_build_link_requires_confirmation_and_preserves_the_draft() -> Result<
         .join("work/sample-client/dist/windows");
     std::fs::create_dir_all(&dir)?;
     let program = dir.join("sample-client.exe");
-    std::fs::copy(env!("CARGO_BIN_EXE_cdesk-fixture"), &program)?;
+    std::fs::copy(env!("CARGO_BIN_EXE_hydradek-fixture"), &program)?;
     std::fs::write(dir.join("check-program-launch"), "")?;
     let started = dir.join("program-started");
     let agent = app.b.agent_mut().unwrap();
@@ -708,7 +716,7 @@ fn windows_build_link_requires_confirmation_and_preserves_the_draft() -> Result<
     assert!(app.file_view.is_none());
     assert!(!started.exists());
 
-    std::fs::copy(env!("CARGO_BIN_EXE_cdesk-fixture"), &program)?;
+    std::fs::copy(env!("CARGO_BIN_EXE_hydradek-fixture"), &program)?;
     target.follow(&mut app)?;
     app.key(KeyEvent::new(K::Char('Y'), M::SHIFT))?;
     let start = Instant::now();
@@ -726,12 +734,12 @@ fn windows_build_link_requires_confirmation_and_preserves_the_draft() -> Result<
 
 #[test]
 fn ctrl_click_recovered_report_opens_the_complete_task_copy() -> Result<()> {
-    use cdesk::data::{Agent, Model, Specialty, save};
+    use hydradek::data::{Agent, Model, Specialty, save};
     let mut old = fixture()?;
     let task = old.b.task_mut().unwrap();
     let prefix = "word ".repeat(480);
     let full = format!("{prefix}final observation");
-    task.agents[0].post("Recovery", format!("{prefix}…"));
+    task.agents[0].post("Recovery", format!("{prefix}â€¦"));
     let mut child = Agent::new("Renamed", Model::default());
     child.specialty = Some(Specialty::Test);
     child.post("agent", &full);

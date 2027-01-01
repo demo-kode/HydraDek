@@ -1,0 +1,2 @@
+#!/bin/sh
+exec gnome-terminal --profile=HydraDek-contrast --maximize --working-directory="$PWD" -- env HYDRADEK_GNOME_PROFILE=1 /usr/bin/hdek "$@"

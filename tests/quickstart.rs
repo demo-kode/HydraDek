@@ -3,12 +3,12 @@
 #![cfg(feature = "fixtures")]
 
 use anyhow::{Result, ensure};
-use cdesk::{
+use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
+use hydradek::{
     app::{App, Screen},
     data::{State, Workspace},
     vcs,
 };
-use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
 use std::{
     env, fs,
     process::Command,
@@ -37,15 +37,15 @@ fn wait(a: &mut App) -> Result<()> {
 #[test]
 fn first_task_to_saved_review() -> Result<()> {
     // Isolate both providers from the developer's settings and login.
-    let Some(provider) = env::var_os("CDESK_QUICKSTART_FIXTURE") else {
+    let Some(provider) = env::var_os("HYDRADEK_QUICKSTART_FIXTURE") else {
         for name in ["codex", "claude"] {
             let tmp = tempfile::tempdir()?;
-            let root = tmp.path().join("cdesk playground");
+            let root = tmp.path().join("HydraDek playground");
             fs::create_dir(&root)?;
             let status = Command::new(env::current_exe()?)
                 .args(["--exact", "first_task_to_saved_review", "--nocapture"])
-                .env("CDESK_QUICKSTART_FIXTURE", name)
-                .env("CDESK_HOME", tmp.path().join("state"))
+                .env("HYDRADEK_QUICKSTART_FIXTURE", name)
+                .env("HYDRADEK_HOME", tmp.path().join("state"))
                 .env("GIT_CONFIG_GLOBAL", tmp.path().join("empty.gitconfig"))
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .current_dir(root)
@@ -56,11 +56,11 @@ fn first_task_to_saved_review() -> Result<()> {
     };
     let root = env::current_dir()?;
     ensure!(
-        root.ends_with("cdesk playground")
-            && env::var_os("CDESK_HOME").as_deref()
+        root.ends_with("HydraDek playground")
+            && env::var_os("HYDRADEK_HOME").as_deref()
                 == Some(root.with_file_name("state").as_os_str())
             && (provider == "codex" || provider == "claude"),
-        "Run this test with CDESK_QUICKSTART_FIXTURE unset"
+        "Run this test with HYDRADEK_QUICKSTART_FIXTURE unset"
     );
     let repo = root.join("hello");
     fs::create_dir(&repo)?;
@@ -85,7 +85,7 @@ fn first_task_to_saved_review() -> Result<()> {
     key(&mut a, if provider == "codex" { K::Home } else { K::End })?;
     key(&mut a, K::Char('e'))?;
     a.key(KeyEvent::new(K::Char('a'), M::CONTROL))?;
-    a.insert(env!("CARGO_BIN_EXE_cdesk-fixture"));
+    a.insert(env!("CARGO_BIN_EXE_hydradek-fixture"));
     key(&mut a, K::Enter)?;
     key(&mut a, K::Enter)?;
     wait(&mut a)?;
@@ -94,7 +94,7 @@ fn first_task_to_saved_review() -> Result<()> {
     assert!(a.b.projects.is_empty());
     assert!(a.cfg.setup_complete);
     key(&mut a, K::Char('n'))?;
-    a.insert("In hello, create README.md containing Hello from cdesk. Do not commit or push.");
+    a.insert("In hello, create README.md containing Hello from HydraDek. Do not commit or push.");
     a.key(KeyEvent::new(K::Enter, M::ALT))?;
     wait(&mut a)?;
     assert_eq!(a.questions.len(), 1);
@@ -107,12 +107,12 @@ fn first_task_to_saved_review() -> Result<()> {
     let catalog = vcs::discover(&root, &a.ws.home);
     vcs::attach(&task_dir, &catalog, &["hello".into()])?;
     let checkout = &vcs::manifest(&task_dir)?[0].path;
-    fs::write(checkout.join("README.md"), "Hello from cdesk\n")?;
+    fs::write(checkout.join("README.md"), "Hello from hydradek\n")?;
     key(&mut a, K::Char('r'))?;
     wait(&mut a)?;
     assert_eq!(a.screen, Screen::Review, "{}", a.message);
     let review = a.rev.as_ref().unwrap();
-    assert_eq!(review.doc.new.text, "Hello from cdesk\n");
+    assert_eq!(review.doc.new.text, "Hello from hydradek\n");
     assert!(!repo.join("README.md").exists());
     assert!(vcs::git(&repo, &["status", "--porcelain"])?.is_empty());
     a.save()?;
@@ -124,7 +124,7 @@ fn first_task_to_saved_review() -> Result<()> {
     wait(&mut reopened)?;
     assert_eq!(
         reopened.rev.as_ref().unwrap().doc.new.text,
-        "Hello from cdesk\n"
+        "Hello from hydradek\n"
     );
     Ok(())
 }

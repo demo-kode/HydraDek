@@ -1,4 +1,4 @@
-//! Only project the markup cdesk can display. Retaining the source
+//! Only project the markup HydraDek can display. Retaining the source
 //! between delimiters preserves whitespace, lists, code and terminal paths.
 use crate::{
     data::ImageLink,

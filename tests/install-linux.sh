@@ -16,9 +16,9 @@ for tool in bash cat chmod cmp cp dirname mkdir mktemp mv rm rmdir; do
     printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v "$tool")" > "tools/$tool"
     chmod +x "tools/$tool"
 done
-cat > cdesk <<'EOF'
+cat > hdek <<'EOF'
 #!/bin/sh
-echo 'cdesk fixture'
+echo 'hdek fixture'
 EOF
 cat > gnome/gnome-terminal <<'EOF'
 #!/bin/sh
@@ -40,40 +40,40 @@ case $1 in
   *) exit 2 ;;
 esac
 EOF
-cp cdesk tools/wl-paste
-cp cdesk cdesk-voice
-cp cdesk tools/wl-copy
-cp cdesk tools/kgx
-chmod +x cdesk tools/gsettings tools/wl-paste tools/wl-copy tools/kgx gnome/gnome-terminal
+cp hdek tools/wl-paste
+cp hdek hdek-voice
+cp hdek tools/wl-copy
+cp hdek tools/kgx
+chmod +x hdek tools/gsettings tools/wl-paste tools/wl-copy tools/kgx gnome/gnome-terminal
 echo "'<Primary>v'" > fake/paste
 echo "'<Alt>Return'" > fake/full-screen
 echo "'<Control><Shift>c'" > fake/copy
 echo "['original']" > fake/list
 export PATH="$tmp/tools:$tmp/gnome"
 if bash install.sh --check; then exit 1; fi
-[[ ! -e fake/log && ! -e $HOME/.local/bin/cdesk ]]
-cp install.sh cdesk-setup
-bash cdesk-setup
-bash cdesk-setup --check
-[[ ! -e $HOME/.local/bin/cdesk && ! -e $XDG_DATA_HOME/fonts/cdesk ]]
+[[ ! -e fake/log && ! -e $HOME/.local/bin/hdek ]]
+cp install.sh hdek-setup
+bash hdek-setup
+bash hdek-setup --check
+[[ ! -e $HOME/.local/bin/hdek && ! -e $XDG_DATA_HOME/fonts/hydradek ]]
 bash install.sh
-[[ -x $HOME/.local/bin/cdesk-voice ]]
-cmp -s fonts/example.ttf "$XDG_DATA_HOME/fonts/cdesk/example.ttf"
+[[ -x $HOME/.local/bin/hdek-voice ]]
+cmp -s fonts/example.ttf "$XDG_DATA_HOME/fonts/hydradek/example.ttf"
 [[ $(<fake/font) == "'Departure Mono 14'" ]]
-cmp -s cdesk-voice "$HOME/.local/bin/cdesk-voice"
+cmp -s hdek-voice "$HOME/.local/bin/hdek-voice"
 bash install.sh --check
 [[ $(<fake/paste) == "'<Control><Shift>v'" && $(<fake/full-screen) == "'F11'" ]]
-[[ $(<fake/list) == "['original', '"* && $(<fake/visible-name) == "'cdesk-contrast'" ]]
+[[ $(<fake/list) == "['original', '"* && $(<fake/visible-name) == "'HydraDek-contrast'" ]]
 [[ $(<fake/copy) == "'<Control><Shift>c'" && ! -e fake/default ]]
 before=$(<fake/log)
 bash install.sh
 [[ $(<fake/log) == "$before" ]]
 mkdir "launch folder"
-(cd "launch folder" && "$HOME/.local/bin/cdesk-gnome" --workspace "/repo with spaces")
-[[ $(<fake/launch) == *"--profile=cdesk-contrast"* && $(<fake/launch) == *"/repo with spaces" ]]
+(cd "launch folder" && "$HOME/.local/bin/hdek-gnome" --workspace "/repo with spaces")
+[[ $(<fake/launch) == *"--profile=HydraDek-contrast"* && $(<fake/launch) == *"/repo with spaces" ]]
 [[ $(<fake/launch) == *"--working-directory=$PWD/launch folder"* ]]
-[[ $(<fake/launch) == *"CDESK_GNOME_PROFILE=1"* ]]
-backups=("$XDG_STATE_HOME"/cdesk-rust/terminal-keys.*)
+[[ $(<fake/launch) == *"HYDRADEK_GNOME_PROFILE=1"* ]]
+backups=("$XDG_STATE_HOME"/hydradek/terminal-keys.*)
 [[ ${#backups[@]} == 1 ]]
 echo "'F12'" > fake/full-screen
 bash install.sh --restore-keys "${backups[0]}"
@@ -81,7 +81,7 @@ bash install.sh --restore-keys "${backups[0]}"
 export PATH="$tmp/tools" DISPLAY=:0
 unset WAYLAND_DISPLAY
 if bash install.sh --check; then exit 1; fi
-cp cdesk tools/xclip
+cp hdek tools/xclip
 chmod +x tools/xclip
 before=$(<fake/log)
 bash install.sh

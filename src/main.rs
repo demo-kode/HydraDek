@@ -1,12 +1,4 @@
 use anyhow::{Context, Result, bail, ensure};
-use cdesk::{
-    app::{App, External, Screen},
-    data::{State, Workspace},
-    engine::Control,
-    metrics::Sampler,
-    selection::{Pointer, Surface},
-    ui, vcs,
-};
 use crossterm::{
     cursor::{Hide, Show},
     event::{
@@ -15,6 +7,14 @@ use crossterm::{
     },
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen, SetTitle},
+};
+use hydradek::{
+    app::{App, External, Screen},
+    data::{State, Workspace},
+    engine::Control,
+    metrics::Sampler,
+    selection::{Pointer, Surface},
+    ui, vcs,
 };
 use ratatui::{
     Terminal,
@@ -46,7 +46,7 @@ impl Tty {
             Hide,
             EnableMouseCapture,
             EnableBracketedPaste,
-            SetTitle("cdesk Rust")
+            SetTitle("HydraDek")
         )?;
         Ok(guard)
     }
@@ -66,7 +66,7 @@ impl Drop for Tty {
 }
 fn external(ext: External) -> Result<()> {
     let mut cmd = match ext {
-        External::Login(cli, claude, home) => cdesk::setup::login_command(&cli, claude, &home),
+        External::Login(cli, claude, home) => hydradek::setup::login_command(&cli, claude, &home),
         External::Shell(dir) => {
             let mut cmd = Command::new(if cfg!(windows) {
                 "powershell.exe".into()
@@ -189,10 +189,10 @@ fn attachment_links_are_escaped_local_urls() {
 fn interact(app: &mut App) -> Result<()> {
     ensure!(
         io::stdout().is_terminal() && io::stdin().is_terminal(),
-        "Open cdesk in an interactive terminal"
+        "Open HydraDek in an interactive terminal"
     );
     // Direct Windows launches can inherit NO_COLOR from a task runner and
-    // bypass cdesk.cmd. The interactive board uses backgrounds for focus.
+    // bypass hdek.cmd. The interactive board uses backgrounds for focus.
     #[cfg(windows)]
     crossterm::style::force_color_output(true);
     let mut appearance = terminal_appearance::Live::new(app);
@@ -203,7 +203,7 @@ fn interact(app: &mut App) -> Result<()> {
     let mut hand = false;
     let mut surface = Surface::default();
     let mut pointer = Pointer::default();
-    let mut events = cdesk::drops::TerminalEvents::default();
+    let mut events = hydradek::drops::TerminalEvents::default();
     let mut tick = Instant::now();
     let (w, h) = terminal::size()?;
     app.size = (w, h);
@@ -245,7 +245,7 @@ fn interact(app: &mut App) -> Result<()> {
                 continue;
             }
             app.message = result.err().map_or_else(
-                || "Returned to cdesk. Shift+R in PrePR captures new changes.".into(),
+                || "Returned to HydraDek. Shift+R in PrePR captures new changes.".into(),
                 |e| format!("{e:#}"),
             );
         }
@@ -283,7 +283,7 @@ fn interact(app: &mut App) -> Result<()> {
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
                     app.dirty = true;
                     let result = pointer
-                        .key(key, cdesk::clipboard::write)
+                        .key(key, hydradek::clipboard::write)
                         .and_then(|handled| {
                             if !handled {
                                 return app.key(key);
@@ -390,25 +390,25 @@ fn main() -> Result<()> {
                 ))
             }
             Some("--version" | "-V") => {
-                println!("cdesk {} (Rust)", env!("CARGO_PKG_VERSION"));
+                println!("HydraDek {} (Rust)", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             Some("--help" | "-h") => {
                 #[cfg(windows)]
                 println!(
-                    "cdesk --setup-terminal | --check-terminal    Set up Windows Terminal or check without writing"
+                    "hdek --setup-terminal | --check-terminal    Set up Windows Terminal or check without writing"
                 );
                 #[cfg(target_os = "linux")]
-                println!("Run cdesk-setup to configure GNOME or cdesk-setup --check to inspect.");
+                println!("Run hdek-setup to configure GNOME or hdek-setup --check to inspect.");
                 println!(
-                    "cdesk [--workspace FOLDER]\n\
-                     cdesk opens the current folder or the folder given by --workspace.\n\
-                     It searches that folder for repositories and saves .cdesk-rust/workspace.json there.\n\
+                    "hdek [--workspace FOLDER]\n\
+                     hdek opens the current folder or the folder given by --workspace.\n\
+                     It searches that folder for repositories and saves .hydradek/workspace.json there.\n\
                      Esc opens the menu. Ctrl+C copies selected text or exits from the board."
                 );
                 return Ok(());
             }
-            _ => bail!("Unknown argument. Run cdesk --help"),
+            _ => bail!("Unknown argument. Run hdek --help"),
         }
     }
     let mut app = App::new(Workspace::open(root)?)?;

@@ -1,5 +1,5 @@
 use anyhow::{Result, ensure};
-use cdesk::{
+use hydradek::{
     capture::capture,
     review::{Review, publish},
     vcs::{Repo, git},
